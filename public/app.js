@@ -1,21 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Changed in the community continuation, December 2026. See CHANGES.md.
 // Telegraph Cascade. One persistent map with one panel beside it. Five steps lead through a hack (what happened, who it
-// reached, what it cost, who says so, what could follow); Replay, My company, Forecast scores and Developers are tools.
+// reached, what it cost, who says so, what could follow); Replay, My situation, Forecast scores and Developers are tools.
 import { $, el, div, span, btn, icon, link, modal, toast, request, getStorage, save, date, details, json, source } from "./ui.js";
+import { SIM_EXAMPLES, needsSites, answer, groups, tenantsOf, lengthOf, recoveryWords } from "./simulate.js";
+import { SITUATION_EXAMPLES, isExample, mainExamples, freeExamples, situationExample, simExample } from "./examples.js";
 import { createStage } from "./stage.js";
+import { CASES, furtherBack, startCase, tidy, allCases, workOut, caseMap } from "./cases.js";
 import { createSheet } from "./sheet.js";
 import { createTide } from "./tide.js";
-import { STEPS, stepOf, inWords, head, nameOf, affectedHead, affectedLists, moneyHead, amountCards, providersHead, weeklyCard, furtherCards, providerRows, sharedServices } from "./steps.js";
+import { STEPS, stepOf, inWords, head, nameOf, affectedHead, incidentOn, incidentsApart, affectedLists, moneyHead, amountCards, publishedLoss, providersHead, weeklyCard, furtherCards, providerRows, sharedServices, reached } from "./steps.js";
 import { whatNext, providerComparison } from "./insight.js";
-import { STATUS, KINDS, projectAsOf, forecastsAsOf, stats as cascadeStats, diff, audM, range, applyStanding, quoteCounts } from "./core.js";
+import { find, examples } from "./find.js";
+import { inShort, nearShort, nextSteps, tell, follow, watchWords, capitalNote } from "./next.js";
+import { setTransport, service, aService, viaTelegraph } from "./words.js";
+import { ripplePanel, newRipple } from "./ripple-panel.js";
+import { rippleMap, aiName } from "./ripples.js";
+import { situationMap } from "./situation-map.js";
+import { reportPanel } from "./report-panel.js";
+import { STATUS, KINDS, projectAsOf, forecastsAsOf, stats as cascadeStats, diff, audM, range, applyStanding, companyNames, quoteCounts, VISITOR_SITUATIONS, regulator, settle, runFindings } from "./core.js";
+import { foundCard } from "./found-card.js";
 import { badge, chip, stat, section, nodeInspector, moneyLedger, callCard, callRoute, routeSummary, questionRow, evidenceItem, verificationLine } from "./panels.js";
 
 const seed = window.CASCADE_SEED || { incidents: [], calibration: { metrics: {}, ledger: [] }, mcpEvidence: { mcp_investigations: [] } };
 const ROUTES = {
   ...Object.fromEntries(STEPS.map((s) => [s.route, { title: s.title, icon: s.icon, step: true }])),
   replay: { title: "Replay by date", icon: "replay" },
-  footprint: { title: "My company", icon: "pin" },
+  footprint: { title: "My situation", icon: "pin" },
   calibration: { title: "Forecast scores", icon: "pulse" },
   developers: { title: "For developers", icon: "book" },
 };
@@ -33,8 +44,14 @@ const state = {
   maxDepth: null,
   playing: null,
   detonate: { target: null, hours: 168, scenario: "baseline", result: null, day: null, targets: null, contract: "", backup: "" },
-  footprint: { input: normaliseProfile(getStorage("cascade-footprint-v3", {})), result: null, route: null },
+  footprint: { input: normaliseProfile(getStorage("cascade-footprint-v3", {})), result: null, route: null, about: { text: "", domain: "", answers: {}, result: null, error: null, busy: false, run: 0, ripple: null, opened: new Set() } },
   live: { running: false, events: [], source: null },
+  // What the last run found, where that run was not saved. It lives in this visit only.
+  found: null,
+  // The example that was pressed: { words, route, key }. Its words are shown at the top of the page it opened.
+  used: null,
+  moreExamples: false,
+  allHacks: false,
   step: "live",
   mapOptions: false,
 };
@@ -104,13 +121,25 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   go(a.dataset.route, { id: a.dataset.id || state.incidentId });
 });
-addEventListener("popstate", () => boot({ keepCascade: true }));
+let lastExample = null;
+addEventListener("popstate", async () => {
+  await boot({ keepCascade: true });
+  // Back on the main screen, the keyboard is where it was.
+  if (state.route === "live" && lastExample) [...left.querySelectorAll("[data-example]")].find((b) => b.dataset.example === lastExample)?.focus({ preventScroll: true });
+});
 
 // ---------- the rail: five steps, then the tools ----------
 const TOOLS = ["replay", "footprint", "calibration", "developers"];
+// One word under each icon of the phone's bar. The full name stays what the link is called.
+const SHORT = { live: "Hacks", affected: "Affected", money: "Loss", providers: "Sources", detonate: "Simulate", footprint: "Me" };
+const short = (word) => {
+  const s = span("rail-short", word);
+  s.setAttribute("aria-hidden", "true");
+  return s;
+};
 function buildRail() {
   const item = (k) => {
-    const a = routeLink(k, icon(ROUTES[k].icon, 20), span("rail-word", ROUTES[k].title));
+    const a = routeLink(k, icon(ROUTES[k].icon, 20), span("rail-word", ROUTES[k].title), SHORT[k] ? short(SHORT[k]) : null);
     a.className = "rail-item";
     return a;
   };
@@ -133,19 +162,38 @@ function buildRail() {
   sync();
   const net = div("rail-item net");
   net.id = "net";
-  const menu = btn("rail-item menu-btn", "More", () => setMenu(!document.body.classList.contains("menu-open")), icon("menu", 20));
+  const menu = btn("rail-item menu-btn", "More", () => setMenu(!document.body.classList.contains("menu-open")), icon("menu", 20), short("More"));
   menu.id = "menu-btn";
   menu.setAttribute("aria-label", "More");
   menu.setAttribute("aria-expanded", "false");
+  // On a computer the menu opens and closes only with this button, and the choice is kept.
+  const pin = btn("rail-item rail-pin", "Open menu", () => setRail(!document.documentElement.classList.contains("rail-open"), true), icon("menu", 20), span("rail-word", "Close menu"));
+  pin.id = "rail-pin";
   const home = routeLink("live", icon("layers", 26), span("rail-word", "Cascade"));
   home.className = "rail-item brand";
   home.setAttribute("aria-label", "Telegraph Cascade home");
-  const steps = div("rail-steps", span("rail-mark"), ...STEPS.map((s) => item(s.route)));
+  const mineItem = item("footprint");
+  mineItem.classList.add("rail-mine");
+  const steps = div("rail-steps", span("rail-mark"), ...STEPS.map((s) => item(s.route)), mineItem);
   const tools = div("rail-tools", search, ...TOOLS.map(item), div("rail-gap"), theme, net);
   const tip = span("rail-tip");
   tip.setAttribute("aria-hidden", "true");
-  $("#rail").replaceChildren(home, steps, tools, menu, tip);
+  $("#rail").replaceChildren(pin, home, steps, tools, menu, tip);
   nameIcons($("#rail"), tip);
+  setRail(document.documentElement.classList.contains("rail-open"));
+}
+function setRail(open, chosen = false) {
+  document.documentElement.classList.toggle("rail-open", open);
+  const pin = $("#rail-pin");
+  pin.setAttribute("aria-expanded", String(open));
+  pin.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+  // A closed menu shows icons only, so each says its name on hover.
+  for (const e of document.querySelectorAll("#rail .rail-item:not(.menu-btn, .net)")) open ? e.removeAttribute("title") : (e.title = e === pin ? "Open menu" : e.querySelector(".rail-word")?.textContent || "");
+  if (!chosen) return;
+  try {
+    localStorage.setItem("cascade-menu", open ? "open" : "closed");
+  } catch {}
+  setTimeout(() => stage.fit(null, { ms: 400 }), reduced() ? 0 : 340);
 }
 // On phones the bar has room for icons only, so touching, hovering or focusing one shows its name above it.
 function nameIcons(rail, tip) {
@@ -191,12 +239,34 @@ function updateRail() {
   mark.style.setProperty("--i", String(Math.max(0, i)));
 }
 // The one button that always says what comes next. On a tool page it leads back to the step you came from.
+// On a phone, where the visitor is asking about themselves, the button asks, and it takes over from the one in the form.
+const phone = matchMedia("(max-width: 899px)");
+phone.addEventListener("change", () => renderFoot());
 function renderFoot() {
   const i = stepOf(state.route);
   const foot = $("#step-foot");
+  // On a tool page on a wide screen the way back ends the guide, where it can't hide a button or an open list.
+  if (i < 0 && !phone.matches) $("#scroll").append(foot);
+  else $(".sheet-body .credit").before(foot);
+  const asks = (label, inForm) => {
+    const text = state.footprint.about.busy ? "Asking\u2026" : label;
+    const b = btn("next", text, () => $(inForm)?.click(), text);
+    b.disabled = state.footprint.about.busy;
+    return b;
+  };
+  if (phone.matches && state.route === "footprint") {
+    const back = STEPS[stepOf(state.step)];
+    const small = nextLink(back.route, `Back to ${back.title.toLowerCase()}`);
+    small.className = "back-link";
+    return foot.replaceChildren(small, asks("Show what I depend on", ".about-go"));
+  }
+  if (phone.matches && state.route === "live" && !state.selected && $(".ask-home textarea")?.value.trim())
+    return foot.replaceChildren(asks("See what could affect me", ".ask-home .btn"));
   if (i < 0) {
     const back = STEPS[stepOf(state.step)];
-    return foot.replaceChildren(nextLink(back.route, `Back to ${back.title.toLowerCase()}`));
+    const small = nextLink(back.route, `Back to ${back.title.toLowerCase()}`);
+    small.className = "back-link";
+    return foot.replaceChildren(small);
   }
   const dots = div("step-dots", ...STEPS.map((_, k) => el("i", k === i ? "on" : "")));
   dots.setAttribute("role", "img");
@@ -208,17 +278,21 @@ function nextLink(route, text) {
   a.className = "next";
   return a;
 }
-function netStatus(feed) {
+// What the dot says comes from the server. Until it answers, or while the saved copy is on screen, nothing is claimed.
+let feedEpoch = null;
+function netStatus() {
+  setTransport(state.index?.transport);
   const n = $("#net");
-  const mode = state.index?.transport;
-  const viaTelegraph = mode?.startsWith("telegraph");
-  n.replaceChildren(
-    span("rail-ico", span(`dot ${viaTelegraph ? "ok" : "warn"}`)),
-    span("rail-word", span("", viaTelegraph ? "Calls go through Telegraph" : "Calls go straight to miners"), feed?.telegraph?.epoch ? el("small", "", `Epoch ${feed.telegraph.epoch}`) : null),
-  );
-  n.title = viaTelegraph
-    ? "New calls from this server go through Telegraph. Each call says how it went; saved maps keep how they were made."
-    : "No Telegraph key is configured on this server, so each miner is asked directly, not through Telegraph. Each call says how it went.";
+  const mode = state.index?.transport === "snapshot" ? null : state.index?.transport;
+  const [tone, label, title] = !mode
+    ? ["", "Checking", "Waiting for the server to say how it sends its calls."]
+    : throughTelegraph()
+      ? [" ok", "Calls go through Telegraph", "New calls from this server go through Telegraph. Each call says how it went; saved maps keep how they were made."]
+      : mode === "direct-endpoint"
+        ? [" warn", "Calls go straight to miners", "No Telegraph key is configured on this server, so each miner is asked directly, not through Telegraph. Each call says how it went."]
+        : [" warn", "New calls are off", "This server is not set up to make new calls. Saved maps keep how they were made."];
+  n.replaceChildren(span("rail-ico", span(`dot${tone}`)), span("rail-word", span("", label), feedEpoch ? el("small", "", `Epoch ${feedEpoch}`) : null));
+  n.title = title;
 }
 
 // Say "through Telegraph" only when this server's calls go through it.
@@ -233,7 +307,7 @@ function mapUi() {
     stage.setLayout(stage.layout === "geo" ? "rings" : "geo");
     mapUi();
   }, icon(stage.layout === "geo" ? "rings" : "map", 16), span("", stage.layout === "geo" ? "Rings" : "Map"));
-  layout.title = stage.layout === "geo" ? "Arrange by order of consequence" : "Arrange by location";
+  layout.title = stage.layout === "geo" ? "Arrange by steps from the hack" : "Arrange by location";
   const layerBtn = (name, label, ico) => {
     const b = btn("tool", label, () => {
       stage.setLayer(name, !stage.layers[name]);
@@ -269,19 +343,24 @@ function mapUi() {
     b.setAttribute("aria-label", d.aria);
     return b;
   });
-  const options = details(
-    "Map options",
-    div("tool-group", layout, layerBtn("infrastructure", "Online services", "cloud")),
-    possible.length ? div("tool-group", exposure) : null,
-    div("depth-line", el("small", "", "Steps from the hack"), div("tool-group depth-group", ...depthBtns)),
-  );
-  options.className = "legend map-options";
-  options.open = state.mapOptions;
-  options.ontoggle = () => (state.mapOptions = options.open);
-  options.querySelector("summary").replaceChildren(icon("filter", 14), span("", "Map options"));
+  // A modelled map has no geography: its layout is fixed and the saved-map options do not apply.
+  const options = mine()
+    ? null
+    : details(
+        "Map options",
+        div("tool-group", layout, layerBtn("infrastructure", "Online services", "cloud")),
+        possible.length ? div("tool-group", exposure) : null,
+        div("depth-line", el("small", "", "Steps from the hack"), div("tool-group depth-group", ...depthBtns)),
+      );
+  if (options) {
+    options.className = "legend map-options";
+    options.open = state.mapOptions;
+    options.ontoggle = () => (state.mapOptions = options.open);
+    options.querySelector("summary").replaceChildren(icon("filter", 14), span("", "Map options"));
+  }
   ui.replaceChildren(
     div("tool-group", btn("tool icon-only", "Zoom in", () => stage.zoom(1.5), icon("plus", 16)), btn("tool icon-only", "Zoom out", () => stage.zoom(1 / 1.5), icon("minus", 16)), btn("tool icon-only", "Show the whole cascade", () => stage.fitAll(), icon("reset", 16))),
-    options,
+    ...(options ? [options] : []),
     legend(),
   );
 }
@@ -289,9 +368,9 @@ function legend() {
     const item = (cls, text) => span(`lg ${cls}`, el("i"), text);
   const box = details(
     "Key",
-    div("lg-grid", item("o-0", "Origin"), item("o-1", "1st order"), item("o-2", "2nd order"), item("o-3", "3rd order"), item("o-4", "4th+")),
+    div("lg-grid", item("o-0", "Origin"), item("o-1", "1 step away"), item("o-2", "2 steps"), item("o-3", "3 steps"), item("o-4", "4 or more")),
     div("lg-grid", item("st-confirmed", "Confirmed"), item("st-stated", "Named in disclosure"), item("st-estimated", "Estimate"), item("st-documented", "Documented link, effect unknown"), item("st-observed", "Observed (market, DNS)"), item("st-possible", "Possible exposure: relationship only"), item("st-simulated", "Simulation")),
-    div("lg-grid", item("shape-circle", "Organisation"), item("shape-sector", "Group or sector"), item("shape-market", "Shareholders"), item("shape-provider", "Provider"), item("unplaced", "Location not recorded")),
+    div("lg-grid", item("shape-circle", "Organisation"), item("shape-sector", "Group or sector"), item("shape-market", "Shareholders"), item("shape-provider", "Provider"), item("unplaced", "Location not known, drawn near the company that links it")),
     el("small", "muted", "Halo size shows a quantified amount: red for losses, green for estimated gains. Moving dashes show the direction consequences travel. Lines are relationships, not freight routes. Companies sit at their head office, which is not always where the effect was felt. Cascade follows Australian incidents only."),
   );
   box.className = "legend";
@@ -314,8 +393,24 @@ async function loadIndex() {
       capabilities: [],
       gaps: [],
     };
+    askAgain();
   }
+  netStatus();
   return state.index;
+}
+// The saved copy is on screen because the server did not answer. Ask again, and take its answer when it comes.
+function askAgain(waits = [3, 10, 30, 60]) {
+  if (!waits.length) return;
+  setTimeout(
+    () =>
+      request("/api/cascade", null, 20000)
+        .then((index) => {
+          state.index = index;
+          netStatus();
+        })
+        .catch(() => askAgain(waits.slice(1))),
+    waits[0] * 1000,
+  );
 }
 const cache = new Map();
 async function loadCascade(id) {
@@ -324,7 +419,7 @@ async function loadCascade(id) {
   try {
     g = await request(`/api/cascade?id=${encodeURIComponent(id)}`, null, 15000);
   } catch {
-    g = await request(`/data/cascades/${encodeURIComponent(id)}.json`, null, 15000);
+    g = companyNames(await request(`/data/cascades/${encodeURIComponent(id)}.json`, null, 15000));
   }
   cache.set(id, g);
   return g;
@@ -334,8 +429,20 @@ const incidentMeta = (id) => seed.incidents.find((i) => i.id === id) || state.in
 // ---------- painting ----------
 // The Simulate step keeps the real map until a simulation has been run.
 const simulating = () => state.route === "detonate" && !!state.detonate.result;
+// A case worked out for your own situation, or a modelled switch between providers, takes the map while it is open.
+const mine = () => (state.route === "footprint" && state.footprint.about.result && (state.footprint.about.cases || state.footprint.about.ripple?.model)) || null;
+// On My situation, until there is something of the visitor's own to draw, the map is Australia alone.
+const BLANK = { incidentId: "blank", nodes: [], links: [], findings: [] };
 function current() {
   if (simulating()) return state.detonate.result;
+  if (mine()) {
+    const a = state.footprint.about;
+    return a.cases ? caseMap(a.result, a.cases) : rippleMap(a.result, a.ripple.route, a.ripple.g, a.ripple.inputs, a.ripple.days[a.ripple.case]);
+  }
+  // The answer draws itself on the map at once: you, what you rely on, who relies on you. No press needed.
+  if (state.route === "footprint" && !state.footprint.route && state.footprint.about.result) return situationMap(state.footprint.about.result) || BLANK;
+  // While an answer is on its way the map stays the full incident map, never an empty outline.
+  if (state.route === "footprint" && !state.footprint.route && !state.cascade) return BLANK;
   let g = state.cascade;
   if (!g) return null;
   if (state.asOf) g = projectAsOf(g, state.asOf);
@@ -345,8 +452,8 @@ function current() {
 function withYou(g, r) {
   if (!r.via) return g;
   // A route is exposure: you are drawn faint as possible, with no consequence order.
-  const you = { id: "you", name: state.footprint.result?.self?.name || "Your organisation", kind: "organisation", status: "unknown", standing: "possible", depth: null, linkSteps: 1, tags: ["you"], place: null };
-  return { ...g, nodes: [...g.nodes, you], links: [...g.links, { id: "l_you", from: r.via, to: "you", kind: r.route === "shared provider" ? "infrastructure" : "dependency", status: r.route === "shared provider" ? "observed" : "documented", standing: "possible", relation: r.statement }] };
+  const you = { id: "you", name: r.route === "suggested" || !state.footprint.result ? "You" : state.footprint.result?.self?.name || "Your organisation", kind: "organisation", status: "unknown", standing: "possible", depth: null, linkSteps: 1, tags: ["you"], place: r.place || null };
+  return { ...g, nodes: [...g.nodes, you], links: [...g.links, { id: "l_you", from: r.via, to: "you", kind: r.route === "shared provider" ? "infrastructure" : "dependency", status: r.route === "suggested" ? "unknown" : r.route === "shared provider" ? "observed" : "documented", standing: "possible", relation: r.statement }] };
 }
 // Shading only where the organisation's own dated notices name an affected area (projected to the replay date).
 function regionsFor(g) {
@@ -355,15 +462,23 @@ function regionsFor(g) {
 }
 function paint({ fit = true, reveal = true, redraw = false } = {}) {
   const g = current();
-  app.dataset.route = state.route;
+  if (app.dataset.route !== state.route) {
+    app.dataset.route = state.route;
+    sheet.refit();
+  }
   app.classList.toggle("doc-mode", ["calibration", "developers"].includes(state.route));
   stage.setLayer("money", state.route === "money");
   if (g) {
     // The map a live run produced names every node, until another incident or view is opened.
-    stage.setLayer("names", !simulating() && !state.asOf && state.live.named === state.incidentId);
-    stage.render(g, { simulation: simulating(), fitView: fit, reveal, redraw });
+    stage.setLayer("names", !!g.situation || (!simulating() && !mine() && !state.asOf && state.live.named === state.incidentId));
+    // A modelled map is cheap to rebuild and its labels carry the figures, so it redraws on every change.
+    stage.render(g, { simulation: simulating() || !!mine() || !!g.situation, fitView: fit, reveal, redraw: redraw || !!g.mine });
     stage.setRegions(regionsFor(g));
     stage.setRegions(simulating() ? g.regions || [] : [], "simulated");
+    // Where only a state is known, the state itself is marked, before any route is picked too.
+    const said = state.route === "footprint" ? (state.footprint.route?.place || state.footprint.about.result?.place) : null;
+    const areas = [said, ...g.nodes.filter((n) => n.depth !== 0).map((n) => n.place)].map((p) => (p && p.lat == null ? p.area : null));
+    stage.setRegions(areas.filter(Boolean), "yours");
     applyDim(g);
     if (state.selected && g.nodes.some((n) => n.id === state.selected)) stage.select(state.selected, { focus: false });
   }
@@ -399,6 +514,8 @@ function depthAllowed(g, keep) {
   return allow;
 }
 function applyDim(g) {
+  // A modelled map keeps every node lit: saved-map dim rules do not apply to it.
+  if (mine()) return stage.dim(null);
   let keep = null;
   if (state.route === "money") {
     keep = new Set(g.nodes.filter((n) => n.depth === 0 || n.kind === "market" || (n.money || []).length || (n.tags || []).includes("possible beneficiary")).map((n) => n.id));
@@ -411,6 +528,8 @@ function applyDim(g) {
 }
 
 function select(id, { focus = true } = {}) {
+  // The map of a case has nothing on record behind it, so pressing something only lights up its links.
+  if (mine() || current()?.situation) return stage.select(id, { focus });
   state.selected = id;
   const picked = current()?.nodes.find((n) => n.id === id);
   if (picked?.standing === "possible" && (picked.linkSteps ?? 1) > 1 && stage.layers.exposure !== true) {
@@ -436,6 +555,12 @@ function renderLeft() {
 }
 const clock = (at) => new Date(at).toLocaleTimeString("en-AU", { hour: "2-digit", minute: "2-digit", hour12: false });
 const updated = (at) => `Map updated ${date(at)}, ${clock(at)}`;
+const FIRST_HACKS = 3;
+function hacksHead(down) {
+  const h = head("Which hack do you want to follow?", "Cascade shows who else gets hurt when one Australian company is hacked or knocked offline. Pick one to start.", down);
+  h.classList.add("hacks-lead");
+  return h;
+}
 function incidentList() {
   const row = (i) => {
     const meta = incidentMeta(i.id) || i;
@@ -444,8 +569,7 @@ function incidentList() {
     const a = link(
       href("affected", i.id),
       span(`org-ico ${ico}`, icon(ico, 18)),
-      span("case-copy", el("strong", "", i.organisation), span("muted", meta.title || i.title), span("case-meta", i.discovered ? chip("Found by the monitor", "tg") : span(`status ${meta.status}`, el("i"), meta.status), el("time", "", date(meta.updatedAt || i.updatedAt))), i.generatedAt ? el("small", "muted case-age", updated(i.generatedAt)) : null),
-      span(`case-hit ${n ? "" : "muted"}`, n ? `${n} affected` : "None confirmed"),
+      span("case-copy", span("case-top", el("strong", "", i.organisation), span(`case-hit ${n ? "" : "muted"}`, n ? `${n} affected` : "None confirmed")), span("muted case-title", meta.title || i.title), span("case-meta", i.discovered ? chip("Found by the monitor", "tg") : span(`status ${meta.status}`, el("i"), meta.status), el("time", "", date(meta.updatedAt || i.updatedAt)), i.generatedAt ? el("small", "muted case-age", updated(i.generatedAt)) : null)),
     );
     a.className = "case";
     a.dataset.route = "affected";
@@ -454,9 +578,32 @@ function incidentList() {
     return a;
   };
   const disc = (state.index?.discovered || []).filter((c) => c.status !== "investigated");
+  // The hacks come first: a few of them, and the rest behind a button that says how many there are.
+  const all = state.index?.incidents || [];
+  const list = div("case-list", ...all.map(row));
+  list.id = "hacks";
+  const toggle = btn("textlink show-all", "Show all", () => {
+    state.allHacks = !state.allHacks;
+    say();
+  }, "Show all");
+  const say = () => {
+    [...list.children].forEach((c, n) => (c.hidden = !state.allHacks && n >= FIRST_HACKS));
+    toggle.textContent = state.allHacks ? "Show fewer hacks" : `Show all ${all.length} hacks`;
+    toggle.setAttribute("aria-expanded", String(state.allHacks));
+  };
+  toggle.setAttribute("aria-controls", list.id);
+  say();
+  const ask = askHere();
+  // On a phone the box and examples are below the fold, so a link under the heading goes to them.
+  const down = btn("textlink to-ask", "Or tell us what you do", () => {
+    sheet.open("half");
+    ask.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
+    ask.querySelector("h2").focus({ preventScroll: true });
+  }, "Or tell us what you do", icon("right", 13));
   left.replaceChildren(
-    head("Which hack do you want to follow?", "Cascade shows who else gets hurt when one Australian company is hacked or knocked offline. Pick one to start."),
-    div("case-list", ...(state.index?.incidents || []).map(row)),
+    hacksHead(down),
+    div("hacks", list, all.length > FIRST_HACKS ? toggle : null),
+    ask,
     disc.length
       ? section(
           "Discovered by the monitor",
@@ -471,14 +618,29 @@ function incidentList() {
 // ---------- the second half of the panel: the step itself, or the company you selected ----------
 // The ledger grows with the daily job, so it is read from the server; the baked copy is the fallback.
 let ledgerRead;
+// The day the daily job last could not open Woolworths' list of notices, or null.
+let listMissed = null;
 function readLedger() {
-  ledgerRead ??= request("/api/signals", null, 12000)
+  return (ledgerRead ??= request("/api/signals", null, 12000)
     .then((r) => {
-      if (!r.calibration) return;
-      seed.calibration = r.calibration;
+      listMissed = r.indexRead === false && r.lastRun ? r.lastRun : null;
+      if (r.calibration) seed.calibration = r.calibration;
       if (["calibration", "replay", "providers"].includes(state.route)) renderRight();
     })
-    .catch(() => (ledgerRead = null));
+    .catch(() => (ledgerRead = null)));
+}
+// Only Woolworths' list is read this way, so only its pages can be short of a notice because of it.
+// It fills itself in when the answer arrives, so nothing the reader has opened is rebuilt under them.
+function listNote(g) {
+  if (g.incidentId !== "au-woolworths-dc") return null;
+  const note = el("p", "notice");
+  note.hidden = true;
+  readLedger().then(() => {
+    if (!listMissed) return;
+    note.textContent = `On ${date(listMissed, true)} the daily check could not open Woolworths' list of notices, so a newer notice from Woolworths may be missing here.`;
+    note.hidden = false;
+  });
+  return note;
 }
 function renderRight() {
   const g = current();
@@ -488,7 +650,7 @@ function renderRight() {
   if (r === "calibration") body = calibrationDoc();
   else if (r === "developers") body = developersDoc();
   else if (!g) body = div("loading", span("spinner"), el("p", "muted", "Loading the cascade…"));
-  else if (state.selected && g.nodes.some((n) => n.id === state.selected))
+  else if (state.selected && !mine() && g.nodes.some((n) => n.id === state.selected))
     body = nodeInspector(g, state.selected, { onPick: (id) => select(id), onClose: () => select(null) });
   else if (r === "detonate") body = simulating() ? detonateBrief(g) : div("brief");
   else if (r === "money") body = moneyBrief(g);
@@ -503,8 +665,152 @@ function renderRight() {
   const now = [r, state.incidentId, state.selected].join("|");
   if (now !== shownNow) $("#scroll").scrollTop = 0;
   shownNow = now;
+  drawFound();
+  drawUsed();
+  drawStatus();
+  renderFoot();
 }
 let shownNow = "";
+
+// What a run that was not saved found, above the saved map's details. It stays until it is closed, another incident is
+// opened or a new run is started. A company's inspector, a simulation and the visitor's own pages are about something
+// else, so it waits behind them.
+function drawFound() {
+  const f = state.found;
+  const show = !!f && f.id === state.incidentId && !state.selected && !simulating() && !["footprint", "calibration", "developers"].includes(state.route);
+  const box = $("#found");
+  box.hidden = !show;
+  if (!show) return box.replaceChildren();
+  f.seen = true;
+  // Built once, so a list the visitor opened stays open.
+  f.card ||= foundCard(f.data, incidentMeta(f.id)?.organisation, () => {
+    state.found = null;
+    drawFound();
+    $("#scroll").focus({ preventScroll: true });
+  });
+  if (box.firstChild !== f.card) box.replaceChildren(f.card);
+}
+// Brings the findings into view when they arrive: the button that was pressed is at the other end of the panel.
+function keepFound(id, data) {
+  state.found = data ? { id, data, seen: false, card: null } : null;
+  if (!data || state.incidentId !== id) return;
+  renderRight();
+  if ($("#found").hidden) return;
+  $("#scroll").scrollTop = 0;
+  sheet.open("half");
+}
+
+const REQUESTING = "Requesting specialist intelligence from Telegraph. It can take up to 30 seconds.";
+// A saved time, in the visitor's own words: "30 Dec 2026 at 10:12 UTC".
+const utc = (at) => `${new Date(at).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })} at ${at.slice(11, 16)} UTC`;
+// Why a saved result is on screen, and from when.
+function savedNote({ at, why }) {
+  if (why === "limit") return `The limit on new runs is reached, so this is the result saved on ${utc(at)}.`;
+  if (why === "failed") return `A new run did not work just now, so this is the result saved on ${utc(at)}.`;
+  return `Saved result, made ${utc(at)}. Nobody was asked or paid again.`;
+}
+// What is being waited for, or why it did not come, pinned to the top of the panel. On a phone the result is below the
+// form and out of sight, so this is where the visitor learns that something is happening.
+function drawStatus() {
+  const a = state.footprint.about;
+  const f = state.footprint;
+  const d = state.detonate;
+  const about = state.route === "footprint" && !state.selected;
+  const sim = state.route === "detonate" && !state.selected;
+  const wait =
+    about && a.busy ? (viaTelegraph() ? REQUESTING : "Asking two AI services what this relies on. It can take up to 30 seconds.")
+    : about && f.checking ? "Tracing routes through every cascade\u2026"
+    : sim && d.busy ? (d.asks && viaTelegraph() ? REQUESTING : "Running the simulation\u2026")
+    : null;
+  // An example that today's limit stops says so here, once, and offers the ones that need no run.
+  const spent = (about && a.error && a.spent) || (sim && d.error?.spent);
+  const failed =
+    about && a.error ? [a.error, a.final ? null : runAbout]
+    : about && f.checkError ? [f.checkError.why, f.checkError.final ? null : runFootprint]
+    : sim && d.error ? [d.error.why, d.error.final ? null : runDetonate]
+    : null;
+  const box = $("#ask-status");
+  box.hidden = !wait && !failed;
+  box.replaceChildren(...[
+    wait ? div("row", span("spinner"), el("p", "", wait)) : null,
+    failed ? el("p", "", spent ? `This example has no saved answer, so it can't run now. ${failed[0]}` : failed[0]) : null,
+    failed?.[1] ? btn("btn primary", "Try again", failed[1], "Try again") : null,
+    spent ? freeChoices() : null,
+  ].filter(Boolean));
+  left.querySelector(".about-go")?.toggleAttribute("disabled", !!a.busy);
+  left.querySelector(".sim-go")?.toggleAttribute("disabled", !!d.busy);
+}
+// Why a request failed, in plain words. A refusal for a limit says its own reason, and trying again would not help.
+const whyFailed = (e, other) =>
+  e.limited || e.reason || (e.name === "TimeoutError" ? "This took too long, so it was stopped." : e instanceof TypeError ? "The request did not get through. Check your internet connection." : other);
+// Closes the keyboard and raises the sheet, so the message at the top is in view.
+function showWaiting() {
+  if (phone.matches) document.activeElement?.blur?.();
+  drawStatus();
+  sheet.open("half");
+}
+
+// Handlers behind the "Could this reach you?" section on your own situation. All ripple state lives in
+// state.footprint.about.ripple, in memory only; picking a route loads the saved incident through the cache.
+function rippleCtx() {
+  const a = state.footprint.about;
+  const close = () => {
+    a.ripple = null;
+    stage.select(null);
+    paint();
+    renderRight();
+  };
+  const pick = async (route, model) => {
+    a.cases = null;
+    a.ripple = newRipple(route);
+    const rip = a.ripple;
+    state.footprint.route = null;
+    stage.select(null);
+    renderRight();
+    try {
+      // The path view opens only once the map it walks is in hand; the what-if model follows after.
+      rip.g = route.incidentId === state.incidentId && state.cascade ? state.cascade : await loadCascade(route.incidentId);
+    } catch {
+      toast(`The saved map for ${route.origin || "that incident"} could not be loaded.`);
+      if (a.ripple === rip && state.route === "footprint") close();
+      return;
+    }
+    if (a.ripple !== rip || state.route !== "footprint") return;
+    rip.model = model;
+    paint();
+    renderRight();
+  };
+  return {
+    incidentId: state.incidentId,
+    ripple: a.ripple,
+    missed: a.result?.coverage?.missed || 0,
+    incomplete: !!a.result?.coverage?.incomplete,
+    pick: (route) => pick(route, false),
+    model: (route) => pick(route, true),
+    async viewMap(route) {
+      const at = $("#scroll").scrollTop;
+      const r = a.result;
+      state.footprint.route = { incidentId: route.incidentId, via: route.node, viaName: route.name, route: "suggested", place: r.place, statement: `Possible connection via ${route.name}; not verified` };
+      a.ripple = null;
+      a.cases = null;
+      if (route.incidentId !== state.incidentId) await openIncident(route.incidentId);
+      paint();
+      renderRight();
+      stage.select("you");
+      $("#scroll").scrollTop = at;
+    },
+    showPath() {
+      if (!a.ripple) return;
+      a.ripple.model = false;
+      paint();
+      renderRight();
+    },
+    changed() {
+      paint({ fit: false });
+    },
+    close,
+  };
+}
 
 function affectedBrief(g) {
   const meta = incidentMeta(g.incidentId) || {};
@@ -514,7 +820,7 @@ function affectedBrief(g) {
     "row wrap",
     meta.status ? span(`status ${meta.status}`, el("i"), meta.status) : null,
     meta.severity ? chip(`${meta.severity} priority`, meta.severity) : null,
-    g.seed?.start || meta.reportedAt ? chip(`Reported ${date(g.seed?.start || meta.reportedAt, true)}`) : null,
+    g.seed?.start || meta.reportedAt ? chip(`${meta.events?.length > 1 ? "First reported" : "Reported"} ${date(g.seed?.start || meta.reportedAt, true)}`) : null,
     g.generatedAt ? el("small", "muted map-age", updated(g.generatedAt)) : null,
   );
   const intro = affectedHead(g, meta);
@@ -522,8 +828,17 @@ function affectedBrief(g) {
   return div(
     "brief",
     intro,
+    listNote(g),
+    incidentsApart(g, meta),
+    btn("btn outline", "How could this affect me?", async () => {
+      // The note lands on the your-situation step.
+      state.footprint.context = { id: g.incidentId, name: nameOf(g) };
+      await go("footprint");
+      left.querySelector("textarea")?.focus();
+    }, icon("target", 15), "How could this affect me?"),
     ...affectedLists(g, (id) => select(id)),
     sinceLastVisit(g),
+    reportPanel(g, throughTelegraph()),
     details(
       "How Cascade knows this",
       div("stats", stat("Quotes checked", String(s.verifiedQuotes ?? 0), "found again on the cited page"), stat("Amounts", String(s.quantified || 0), "with a source")),
@@ -531,7 +846,9 @@ function affectedBrief(g) {
       checks ? el("small", "muted", `${checks} share price ${checks === 1 ? "cross-check is" : "cross-checks are"} counted separately from quotes.`) : null,
       statusBar(g),
       section("Strongest evidence", ...topFindings(g).map(findingCard)),
+      stillUnknown(g),
       openQuestions(g),
+      leftOutSection(g),
       gapsSection(),
     ),
   );
@@ -550,7 +867,7 @@ function noneAffected(s) {
 }
 function statusBar(g) {
   const counts = Object.keys(STATUS)
-    .map((k) => [k, g.nodes.filter((n) => n.status === k && n.depth !== 0 && n.standing !== "possible").length])
+    .map((k) => [k, g.nodes.filter((n) => n.status === k && n.depth !== 0 && n.standing !== "possible" && !regulator(n)).length])
     .filter(([, v]) => v);
   const total = counts.reduce((a, [, v]) => a + v, 0) || 1;
   return div(
@@ -581,6 +898,17 @@ function findingCard(f) {
     el("p", "", f.statement.length > 220 ? f.statement.slice(0, 218) + "…" : f.statement),
     f.verification ? verificationLine(f.verification) : null,
   );
+}
+// The server works these out from the map. The saved copy used when it cannot be reached has none.
+function stillUnknown(g) {
+  if (!g.stillUnknown?.length) return null;
+  return section("What we still don't know", ...g.stillUnknown.map((q) => div("unknown", icon("question", 14), span("", q))));
+}
+// What a run did not get to before its call, money or time limit.
+function leftOutSection(g) {
+  const out = g.questions.filter((q) => q.status === "deferred");
+  if (!out.length) return null;
+  return section(`Left out of the last run · ${out.length}`, el("p", "muted", "The run reached its limit first."), ...out.slice(0, 6).map((q) => div("unknown", icon("question", 14), span("", q.text))), out.length > 6 ? el("small", "muted", `${out.length - 6} more in the API`) : null);
 }
 function openQuestions(g) {
   const open = g.questions.filter((q) => q.status === "open");
@@ -617,21 +945,35 @@ function scenarioPanel(g) {
   const H = { best: { weeks: 1, label: "Best case" }, baseline: { weeks: 4, label: "Baseline" }, worst: { weeks: 13, label: "Worst case" } };
   const countFor = (k) => {
     const keep = scenarioKeep(g, k);
-    return g.nodes.filter((n) => (!keep || keep.has(n.id)) && n.depth > 0 && n.kind !== "market" && n.kind !== "provider").length;
+    return reached(g).filter((n) => !keep || keep.has(n.id)).length;
   };
   const counted = countFor(state.scenario);
   const same = Object.keys(H).filter((k) => k !== state.scenario && countFor(k) === counted);
   // What still differs when two scenarios count the same: the rule, how deep it reaches, and the weeks assumed.
-  const consequences = g.nodes.filter((n) => n.depth > 0 && n.kind !== "market" && n.kind !== "provider");
+  const consequences = reached(g);
   const have = (status) => consequences.filter((n) => n.status === status).length;
   const rules = {
     best: "Counts what a source confirms or states.",
     baseline: `Also counts named-source estimates: ${have("estimated") || "none"} on this map.`,
-    worst: `Also counts unverified news reports: ${have("reported") || "none"} on this map.`,
+    worst: `Also counts news reports nobody has verified: ${have("reported") || "none"} on this map.`,
   };
   const deepest = (k) => {
     const keep = scenarioKeep(g, k);
     return Math.max(0, ...consequences.filter((n) => !keep || keep.has(n.id)).map((n) => n.depth));
+  };
+  // Why this count can differ from the Affected page's: what this case leaves out, or what only Worst takes in.
+  const split = () => {
+    const keep = scenarioKeep(g, state.scenario);
+    const aside = consequences.filter((n) => (keep ? !keep.has(n.id) : n.status === "reported"));
+    if (!aside.length) return null;
+    const rest = consequences.filter((n) => !aside.includes(n));
+    const [estimates, news] = ["estimated", "reported"].map((s) => aside.filter((n) => n.status === s).length);
+    const on = estimates + news < aside.length ? null : !estimates ? "news reports" : news ? "estimates or news reports" : estimates === 1 ? "an estimate by a named source" : "estimates by a named source";
+    const sourced = rest.length ? `${inWords(rest.length)} ${rest.length === 1 ? "is" : "are"} ${rest.some((n) => n.status === "estimated") ? "confirmed, named by a source or estimated by one" : "confirmed or named by a source"}. ` : "";
+    const many = `${inWords(aside.length)}${rest.length ? " more" : ""}`;
+    const them = aside.length === 1 ? "it" : "them";
+    const why = on ? `${aside.length === 1 ? "rests" : "rest"} only on ${on}` : `${aside.length === 1 ? "is" : "are"} not confirmed or named by a source`;
+    return el("p", "case-split", `${sourced}${many} ${why}, ${keep ? `so this case leaves ${them} out` : `and this case includes ${them}`}.`);
   };
   const seg = div(
     "segment",
@@ -654,10 +996,11 @@ function scenarioPanel(g) {
     weekly
       ? div("amount-card what-if", span("amount-big", audM(weekly.low * h.weeks)), el("p", "", `More lost sales if it lasts ${h.weeks} more week${h.weeks > 1 ? "s" : ""}, at ${audM(weekly.low)} a week.`))
       : el("p", "notice", "No source gives a weekly loss for this one, so there is no amount to show."),
-    el("p", "", `${inWords(counted)} ${counted === 1 ? "company or group counts" : "companies or groups count"} as affected: ${{ best: "only those a source confirms or names", baseline: "those, plus estimates by a named source", worst: "those, plus news reports nobody has verified" }[state.scenario]}.`),
+    el("p", "", counted ? `${inWords(counted)} ${counted === 1 ? "company or group counts" : "companies or groups count"} as affected: ${{ best: "only those a source confirms or names", baseline: "those a source confirms or names, plus estimates by a named source", worst: "those a source confirms or names, plus estimates and news reports nobody has verified" }[state.scenario]}.` : "No one else is confirmed affected."),
+    split(),
     details("What each case counts",
     same.length
-      ? el("p", "muted", same.length === 2 ? `All three scenarios count the same here (${counted}).` : `${H[state.scenario].label} and ${H[same[0]].label} count the same here (${counted}).`)
+      ? el("p", "muted", same.length === 2 ? `All three cases count the same here (${counted}).` : `${H[state.scenario].label} and ${H[same[0]].label} count the same here (${counted}).`)
       : null,
     ...(same.length
       ? Object.keys(H)
@@ -666,7 +1009,7 @@ function scenarioPanel(g) {
             div(
               "differs",
               el("strong", "", H[k].label),
-              el("small", "muted", `${rules[k]} Deepest order ${deepest(k)}.${weekly ? ` ${H[k].weeks} more week${H[k].weeks > 1 ? "s" : ""}: ${audM(weekly.low * H[k].weeks)} further lost sales.` : ""}`),
+              el("small", "muted", `${rules[k]} ${deepest(k) ? `Reaches ${deepest(k)} step${deepest(k) > 1 ? "s" : ""} away.` : "Reaches nobody else."}${weekly ? ` ${H[k].weeks} more week${H[k].weeks > 1 ? "s" : ""}: ${audM(weekly.low * H[k].weeks)} more lost sales.` : ""}`),
             ),
           )
       : []),
@@ -674,8 +1017,8 @@ function scenarioPanel(g) {
       "small",
       "muted",
       weekly
-        ? `Assumption, not a forecast: online services stay down ${h.weeks} more week${h.weeks > 1 ? "s" : ""}. The weekly rate is ${weekly.estimatedBy || "an analyst"}'s estimate (${weekly.evidence?.publisher || "source"}). Recalculate when restoration is announced. Probability not estimated.`
-        : "Scenarios change which unconfirmed consequences are counted. Confirmed facts stay fixed. Probability not estimated.",
+        ? `Assumption, not a forecast: online services stay down ${h.weeks} more week${h.weeks > 1 ? "s" : ""}. The weekly rate is ${weekly.estimatedBy || "an analyst"}'s estimate (${weekly.evidence?.publisher || "source"}). This changes once the company says when services will be back. Nobody has worked out how likely it is.`
+        : "The case changes which unconfirmed effects are counted. Confirmed facts stay the same. Nobody has worked out how likely each case is.",
     )),
     weekly ? el("small", "muted", "A what-if, not a forecast.") : null,
   );
@@ -691,12 +1034,18 @@ function liveControls(g) {
   return section(
     "Ask them again",
     el("p", "muted", `${g.stats?.questions ?? g.questions.length} questions, ${routeSummary(calls)}. Last run ${date(g.generatedAt, true)} ${new Date(g.generatedAt).toLocaleTimeString("en-AU", { hour: "2-digit", minute: "2-digit" })}. Map version ${g.version}.`),
-    state.live.notice && state.live.noticeFor === g.incidentId ? el("p", "notice run-notice", state.live.notice) : null,
+    runNotice(g),
     b,
     state.live.events.length ? streamFeed() : null,
     calls.length ? details(`All calls · ${calls.length}`, ...calls.slice(0, 100).map(callCard)) : null,
     details(`All questions · ${g.questions.length}`, ...g.questions.slice(0, 60).map((q) => questionRow(q, new Map(calls.map((c) => [c.id, c]))))),
   );
+}
+function runNotice(g) {
+  if (!state.live.notice || state.live.noticeFor !== g.incidentId) return null;
+  const note = el("p", "notice run-notice", state.live.notice);
+  note.setAttribute("role", "alert");
+  return note;
 }
 function streamFeed() {
   return div(
@@ -711,6 +1060,7 @@ function runLive() {
   if (state.live.running || !state.incidentId) return;
   const id = state.incidentId;
   state.live = { running: true, events: [], source: null };
+  state.found = null;
   const working = { ...state.cascade, nodes: [...state.cascade.nodes.filter((n) => n.depth === 0)], links: [], findings: [], questions: [], calls: [] };
   let timer = null;
   let done = false;
@@ -726,7 +1076,7 @@ function runLive() {
       if (state.incidentId !== id) return;
       // The map drawn during a run applies the same rule to what has arrived so far.
       const seen = applyStanding(working);
-      state.cascade = { ...working, ...seen, stats: cascadeStats({ ...seen, findings: working.findings }) };
+      state.cascade = companyNames({ ...working, ...seen, stats: cascadeStats({ ...seen, findings: working.findings }) });
       paint({ fit: false });
       if (!state.selected) renderRight();
     }, 260);
@@ -787,14 +1137,16 @@ function runLive() {
       const shown = graph ? ` Showing the map saved on ${date(graph.generatedAt, true)}.` : "";
       state.live.notice = limited ? `${limited}${shown}` : `This run was not saved. ${kept}${shown}`;
       state.live.noticeFor = id;
-      log("error", state.live.notice);
+      // A refusal for the limit is said once, in the notice above the button.
+      if (!limited) log("error", state.live.notice);
     }
     if (!graph) return renderRight();
     cache.set(id, graph);
     state.live.named = id;
     const row = state.index?.incidents.find((i) => i.id === id);
     if (row) Object.assign(row, { stats: graph.stats, version: graph.version, generatedAt: graph.generatedAt });
-    if (state.incidentId === id) {
+    if (state.incidentId !== id) keepFound(id, result.found);
+    else {
       state.cascade = graph;
       // The incident list, the timeline and every node were drawn from the old map or the partial one.
       if (state.route === "live") renderLeft();
@@ -802,7 +1154,8 @@ function runLive() {
       paint({ fit: true, reveal: false, redraw: true });
       renderRight();
       const added = change?.addedNodes?.length || 0;
-      toast(kept || limited ? state.live.notice : change?.first ? `Investigation complete: ${graph.stats.nodes} nodes` : `Investigation complete. ${added} new, ${change?.statusChanges?.length || 0} changed, ${change?.newFindings?.length || 0} new findings.`);
+      keepFound(id, result.found);
+      if (!limited) toast(result.found ? "This run was not saved. What it found is at the top of the panel." : kept ? state.live.notice : change?.first ? `Investigation complete: ${graph.stats.nodes} nodes` : `Investigation complete. ${added} new, ${change?.statusChanges?.length || 0} changed, ${change?.newFindings?.length || 0} new findings.`);
     }
   });
   es.onerror = () => {
@@ -814,9 +1167,14 @@ function runLive() {
       state.live.notice = `The run did not finish.${map ? ` Showing the map saved on ${date(map.generatedAt, true)}.` : " The last saved map is shown."}`;
       state.live.noticeFor = id;
       log("error", state.live.notice);
-      if (state.incidentId === id) state.cascade = map || state.cascade;
-      paint({ fit: false });
+      const here = state.incidentId === id;
+      if (here) state.cascade = map || state.cascade;
+      // The run has ended, so the whole saved map is brought back into view. Another incident is left as it is.
+      paint({ fit: here });
       renderRight();
+      const had = map ? runFindings(map, settle(working), { finished: false }) : null;
+      keepFound(id, had);
+      if (had && here) toast("The run did not finish. What had arrived is at the top of the panel.");
     }
   };
 }
@@ -833,9 +1191,10 @@ function replayBrief(g) {
   return div(
     "brief",
     head(state.asOf ? `${nameOf(g)}, as known on ${date(state.asOf, true)}` : `Replay what happened at ${nameOf(g)}`, state.asOf ? "Only what was published by that day is shown. Drag the timeline under the map to move." : "Drag the timeline under the map to see what was known on each day."),
-    div("stats", stat("Affected", String(s.affected ?? 0), s.affected ? `up to order ${s.depth}` : null), stat("Possibly exposed", String(s.possible ?? 0)), stat("Findings", String(s.findings)), stat("Quantified", String(s.quantified))),
+    div("stats", stat("Affected", String(s.affected ?? 0), s.affected ? `up to ${s.depth} ${s.depth === 1 ? "step" : "steps"} from the hack` : null), stat("Possibly exposed", String(s.possible ?? 0)), stat("Findings", String(s.findings)), stat("Quantified", String(s.quantified))),
     noneAffected(s),
-    section("Published notices", ...steps.slice().reverse().map((x) => div("finding", div("row", el("strong", "", x.delta), el("time", "mono", date(x.at, true))), el("p", "", x.known), x.predicted ? el("p", "muted", `Outlook then: ${x.predicted}`) : null, source(x.source)))),
+    listNote(g),
+    section("Published notices", ...steps.slice().reverse().map((x) => div("finding", div("row", el("strong", "", [incidentOn(incidentMeta(g.incidentId), x.at), x.delta].filter(Boolean).join(": ")), el("time", "mono", date(x.at, true))), el("p", "", x.known), x.predicted ? el("p", "muted", `Outlook then: ${x.predicted}`) : null, source(x.source)))),
     ledger.length
       ? section(
           `Regional forecast at ${date(lastIssue, true)}`,
@@ -922,44 +1281,73 @@ function stopPlay() {
 }
 
 // ---------- detonate ----------
+// What can be simulated. It asks nobody, so the main screen reads it too, to show no example that is missing.
+let targetsRead;
+const loadTargets = () =>
+  (targetsRead ??= request("/api/detonate", null, 12000)
+    .then((t) => (state.detonate.targets = t))
+    .catch((e) => {
+      targetsRead = null;
+      throw e;
+    }));
 async function detonateControls() {
   if (!state.detonate.targets) {
     left.replaceChildren(div("loading", span("spinner")));
-    try {
-      state.detonate.targets = await request("/api/detonate", null, 12000);
-    } catch {
-      return left.replaceChildren(el("p", "notice", "Detonate is unavailable. Retry shortly."));
-    }
+    let read = true;
+    await loadTargets().catch(() => (read = false));
+    // The visitor may have gone back while it was read.
+    if (state.route !== "detonate") return;
+    if (!read) return left.replaceChildren(el("p", "notice", "Simulations are not available right now. Try again shortly."));
   }
   const t = state.detonate.targets;
   const d = state.detonate;
   if (!d.target) d.target = t.targets[0]?.id;
-  const groups = { provider: "Shared providers (seen in public DNS)", organisation: "Organisations (documented dependants)", infrastructure: "Physical infrastructure" };
+  const groups = { provider: "Online services many organisations use", organisation: "Companies and agencies", infrastructure: "Power grids and ports" };
+  // Said under the box: beside the name in the box it was cut off.
+  const used = el("small", "muted used-by");
+  const count = () => {
+    const n = t.targets.find((x) => x.id === d.target)?.organisations;
+    used.textContent = n ? `Used by ${n} organisations on our maps.` : "";
+    used.hidden = !n;
+  };
   const select = el("select");
-  select.setAttribute("aria-label", "Disruption target");
+  select.setAttribute("aria-label", "What fails");
   for (const [kind, label] of Object.entries(groups)) {
     const og = el("optgroup");
     og.label = label;
     for (const x of t.targets.filter((x) => x.kind === kind)) {
-      const o = el("option", "", `${x.name}${x.organisations ? ` · ${x.organisations} organisations` : ""}${x.evidence ? "" : " · no evidence yet"}`);
+      const o = el("option", "", `${x.name}${x.evidence ? "" : " · nothing known yet"}`);
       o.value = x.id;
       og.append(o);
     }
     select.append(og);
   }
   select.value = d.target;
-  const changed = () => d.result && (selfStarts() ? runDetonate() : toast("Press Run simulation to update the result."));
+  // A change makes it the visitor's own run.
+  const changed = () => {
+    d.example = null;
+    d.error = null;
+    forgetUsed();
+    drawStatus();
+    if (d.result) selfStarts() ? runDetonate() : toast("Press Run simulation to update the result.");
+  };
   select.onchange = () => {
     d.target = select.value;
+    count();
     showPower();
+    explain();
     changed();
   };
+  // Says what the chosen case means for what was picked, before anything is run.
+  const meaning = el("small", "muted case-meaning");
+  const explain = () => (meaning.textContent = t.targets.find((x) => x.id === d.target)?.rules?.[d.scenario] || "");
   const seg = (items, key, label) => {
     const s = div("segment", ...items.map(([v, text], i) => {
       const b = btn("seg", text, () => {
         d[key] = v;
         s.style.setProperty("--i", String(i));
         for (const x of s.children) x.setAttribute("aria-pressed", String(x === b));
+        explain();
         changed();
       }, text);
       b.setAttribute("aria-pressed", String(d[key] === v));
@@ -969,23 +1357,25 @@ async function detonateControls() {
     s.style.setProperty("--i", String(items.findIndex(([v]) => v === d[key])));
     return s;
   };
-  // Power grid targets ask where you operate (the same states as My company) and how long backup power lasts.
+  // Power grid targets ask where you operate (the same states as My situation) and how long backup power lasts.
   const f = state.footprint.input;
   const power = div("grid-inputs");
   const cost = el("small", "muted");
+  // An example names its own state and leaves what the visitor saved alone.
+  const chosen = () => d.example?.states || f.states;
   const showPower = () => {
     const codes = t.targets.find((x) => x.id === d.target)?.states;
-    cost.textContent = codes ? "A power grid run asks no miner, so it is free unless you paste a contract." : "It asks miners through Telegraph, which costs test USDC, so it does not start by itself.";
+    cost.textContent = codes ? "This one is free unless you paste a contract, because nobody has to be asked." : "It asks outside services, and each run is paid for in test money, not real money, so a change here does not start one by itself.";
     power.hidden = !codes;
     if (!codes) return power.replaceChildren();
     const chips = div("chips", ...codes.map((s) => {
       const b = btn("chip toggle", s, () => {
-        f.states = f.states.includes(s) ? f.states.filter((x) => x !== s) : [...f.states, s];
+        f.states = chosen().includes(s) ? chosen().filter((x) => x !== s) : [...chosen(), s];
         b.setAttribute("aria-pressed", String(f.states.includes(s)));
         save("cascade-footprint-v3", f);
         changed();
       }, s);
-      b.setAttribute("aria-pressed", String(f.states.includes(s)));
+      b.setAttribute("aria-pressed", String(chosen().includes(s)));
       return b;
     }));
     const hours = el("input");
@@ -1005,25 +1395,36 @@ async function detonateControls() {
     };
     power.replaceChildren(el("div", "field", span("", "Where you operate"), chips), el("label", "field", span("", "Backup power at your sites (hours)"), hours));
   };
+  count();
   showPower();
+  explain();
   const contract = el("textarea");
   contract.rows = 3;
   contract.maxLength = 2000;
-  contract.placeholder = "Optional: paste your service terms (fee, service credits, caps, termination) to see what is owed at each length.";
+  contract.placeholder = "Paste the part about outages: the fee, any money back, limits, and when you can leave.";
   contract.value = d.contract;
   contract.setAttribute("aria-label", "Contract terms");
   contract.onchange = () => (d.contract = contract.value);
+  const examples = div("examples", el("small", "muted", "Or press an example to run it:"), ...SIM_EXAMPLES.filter((x) => t.targets.some((y) => y.id === x.target)).map((x) => btn("chip toggle", x.label, () => runExample(simExample(x)), x.label)));
+  const terms = details("Have a contract? Check what you'd be owed (optional)", el("label", "field", span("", "Paste the part of your contract about outages"), contract));
+  terms.classList.add("contract-terms");
+  terms.open = !!d.contract;
   left.replaceChildren(...[
-    head("What if it goes on, or something else fails?", "These are what-ifs, not forecasts. They never change the record of a real hack."),
+    head("What if it goes on, or something else fails?", "Try a what-if and see who would feel it. Nothing here changes the record of a real hack."),
     scenarioBox,
     el("h2", "sec-title", "If something else fails"),
-    el("p", "muted", "Pick a company, a service or a power grid. Who relies on it comes from evidence, and the timing comes from how real cascades unfolded."),
-    el("label", "field", span("", "What fails"), select),
+    el("p", "muted", "Pick a company, an online service, a port or a power grid. Who relies on it comes from published records. How soon they feel it comes from past cases, where there are any."),
+    examples,
+    div("what-fails", el("label", "field", span("", "What fails"), select), used),
     power,
     el("div", "field", span("", "For how long"), seg([[24, "24 hours"], [168, "7 days"], [720, "30 days"]], "hours", "Duration")),
-    el("div", "field", span("", "Scenario"), seg([["best", "Best"], ["baseline", "Baseline"], ["worst", "Worst"]], "scenario", "Scenario")),
-    el("label", "field", span("", "Your contract (optional)"), contract),
-    btn("btn primary", "Run simulation", runDetonate, icon("bolt", 16), "Run simulation", icon("arrow", 15)),
+    el("div", "field", span("", "How bad it gets"), seg([["best", "Best"], ["baseline", "Baseline"], ["worst", "Worst"]], "scenario", "How bad it gets"), meaning),
+    terms,
+    btn("btn primary sim-go", "Run simulation", () => {
+      d.example = null;
+      forgetUsed();
+      runDetonate();
+    }, icon("bolt", 16), "Run simulation", icon("arrow", 15)),
     selfStarts() ? null : cost,
   ].filter(Boolean));
   drawScenario();
@@ -1034,14 +1435,16 @@ function drawScenario() {
   const g = state.cascade;
   scenarioBox.replaceChildren(...[
     state.route !== "detonate" || !g ? null : simulating()
-      ? btn("btn outline", "Back to the real map", () => {
+      ? btn("btn outline", "Leave the simulation", () => {
           state.detonate.result = null;
           state.detonate.day = null;
           select(null);
           drawScenario();
           renderTimeline();
           paint();
-        }, icon("left", 15), `Back to the ${nameOf(g)} map`)
+          renderRight();
+          setTitle();
+        }, icon("left", 15), `Leave the ${state.detonate.result.target.name} simulation`)
       : scenarioPanel(g),
   ].filter(Boolean));
 }
@@ -1050,24 +1453,46 @@ const selfStarts = () => state.index?.transport === "direct-endpoint";
 let detSeq = 0;
 async function runDetonate() {
   const d = state.detonate;
+  const x = d.example;
+  const grid = d.targets?.targets.find((t) => t.id === d.target)?.states;
+  // A power grid with no contract asks nobody.
+  d.asks = !grid || !!(!x && d.contract);
+  // An example sends only its own choices: no contract, no saved states, no backup hours.
+  const body = { target: d.target, durationHours: d.hours, scenario: d.scenario, contract: x ? "" : d.contract || "", ...(grid ? { states: x ? x.states || [] : state.footprint.input.states, backupHours: x ? 0 : +d.backup || 0 } : {}), ...(x?.free ? { kept: true } : x ? { example: true } : {}) };
+  const sent = JSON.stringify(body);
+  // The same run already on its way is not asked for again.
+  if (d.busy && d.sent === sent) return;
   const n = ++detSeq;
   right.setAttribute("aria-busy", "true");
-  if (!d.result) right.replaceChildren(div("loading", span("spinner"), el("p", "muted", "Simulating…")));
+  Object.assign(d, { busy: true, sent, error: null });
+  showWaiting();
+  // The message takes room at the top of the guide, so the period buttons are brought to just under it, whole.
+  const period = left.querySelector('[aria-label="Duration"]')?.closest(".field");
+  if (phone.matches && period) $("#scroll").scrollTop += period.getBoundingClientRect().top - $("#scroll").getBoundingClientRect().top - 4;
   try {
-    const { result } = await request("/api/detonate", { target: d.target, durationHours: d.hours, scenario: d.scenario, contract: d.contract || "", ...(d.targets?.targets.find((x) => x.id === d.target)?.states ? { states: state.footprint.input.states, backupHours: +d.backup || 0 } : {}) }, 60000);
+    const { result } = await request("/api/detonate", body, 60000);
     if (n !== detSeq) return;
+    d.busy = false;
     d.result = { ...result, incidentId: "sim:" + result.target.id, seed: { name: result.target.name } };
     d.day = result.nodes.some((x) => x.exposedFromDay) ? result.horizonDays : null;
+    // Gone back meanwhile: the result waits on Simulate, and the page on screen is left alone.
+    if (state.route !== "detonate") return;
     state.selected = null;
     renderTimeline();
     drawScenario();
     paint();
     renderRight();
+    setTitle();
     tide.surge();
     right.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
     sheet.open("half");
   } catch (e) {
-    if (n === detSeq) toast(e.limited || "Simulation failed. Try again.");
+    if (n !== detSeq) return;
+    Object.assign(d, { busy: false, error: { why: whyFailed(e, "The simulation could not be run."), final: !!(e.limited || e.final), spent: !!x && e.status === 429 } });
+    if (state.route !== "detonate") return;
+    drawStatus();
+    // A refused example's message carries the ones that need no run, so a phone's panel is opened far enough for them.
+    sheet.open(phone.matches && d.error.spent ? "full" : "half");
   } finally {
     right.removeAttribute("aria-busy");
   }
@@ -1097,61 +1522,90 @@ function termCard(t) {
     div("row", el("strong", "", t.covers)),
     el("p", "", `At this length: ${t.owed}.`),
     el("p", "muted", Object.entries(t.byLength).map(([length, share]) => `${length}: ${share}`).join(" · ")),
-    el("small", "muted", `Seen in public DNS for ${t.seen.join(", ")}.`),
+    el("small", "muted", `Public internet records show it used by ${t.seen.join(", ")}.`),
     evidenceItem({ quote: t.quote, url: t.url, publisher: t.title, publishedAt: t.updated, sourceType: `read ${date(t.readOn, true)}` }),
   );
 }
-// Scenarios that expose as many as this one, and what still differs between them.
+// Cases that hit as many as this one, and what still differs between them.
 function sameCount(g) {
   const mine = g.compare?.find((c) => c.scenario === g.scenario);
   const twins = mine ? g.compare.filter((c) => c !== mine && c.exposed === mine.exposed) : [];
-  if (!twins.length) return null;
+  // With tenants listed, "come to 0" would read as nobody again.
+  if (!twins.length || (!mine.exposed && tenantsOf(g))) return null;
   const rows = [mine, ...twins];
-  const timing = (c) => (c.firstDay ? `effects from day ${c.firstDay} to day ${c.lastDay}` : c.exposed && g.target?.id.startsWith("grid:") ? "effects from the first hour" : c.exposed ? "no timing: the evidence gives none" : "nothing exposed");
-  const differs = [
-    new Set(rows.map(timing)).size > 1 ? "timing" : null,
-    new Set(rows.map((c) => c.depth)).size > 1 ? "depth" : null,
-    new Set(rows.map((c) => [...c.names].sort().join("|"))).size > 1 ? "which organisations" : null,
-  ].filter(Boolean);
-  return section(
-    "Same count, what differs",
-    el("p", "muted", `${rows.map((c) => c.label).join(" and ")} each expose ${mine.exposed}. ${differs.length ? `They differ in ${differs.join(", ")} and in what is assumed.` : "Same organisations, timing and depth: only the assumption differs."}`),
+  const timing = (c) => (c.firstDay ? (c.firstDay === c.lastDay ? `Felt from about day ${c.firstDay}.` : `Felt between about day ${c.firstDay} and day ${c.lastDay}.`) : c.exposed && g.target?.id.startsWith("grid:") ? "Felt from the first hour." : c.exposed ? "Nothing says how soon it would be felt." : "Nobody is counted as hit.");
+  const labels = rows.map((c) => c.label);
+  return details(
+    `Why ${labels.length > 2 ? "all three cases" : labels.join(" and ")} come to ${mine.exposed}`,
+    el("p", "muted", "They count the same number, but not on the same terms."),
     ...rows.map((c) => {
       const only = c.names.filter((n) => !mine.names.includes(n));
       return div(
         "finding",
         div("row", el("strong", "", c.label)),
-        el("p", "", `${timing(c)} · deepest order ${c.depth}`),
-        el("small", "muted", c.rule),
-        only.length ? el("small", "muted", `Not exposed in ${mine.label}: ${only.slice(0, 8).join(", ")}.`) : null,
+        el("p", "", c.rule),
+        el("small", "muted", timing(c)),
+        only.length ? el("small", "muted", `Not hit in ${mine.label}: ${only.slice(0, 8).join(", ")}.`) : null,
       );
     }),
   );
 }
+// How long the outage might last, from Backcast. Read when shown, once per service.
+const recoveries = new Map();
+function recoveryCard(id, hours) {
+  const body = div("recovery", el("p", "muted", "Asking Backcast how long outages like this last…"));
+  if (!recoveries.has(id))
+    recoveries.set(id, request(`/api/detonate?recovery=${encodeURIComponent(id)}`, null, 25000).then((d) => d.recovery).catch(() => {
+      recoveries.delete(id);
+      return null;
+    }));
+  recoveries.get(id).then((r) => {
+    if (!r) return body.replaceChildren(el("p", "muted", "Backcast could not be read just now, so there is no figure for how long it might last."));
+    const w = recoveryWords(r, hours, id);
+    body.replaceChildren(...[
+      div("stats three", ...w.chances.map((c) => stat(c.label, c.value, null))),
+      el("p", "", w.picked),
+      el("p", "muted", w.basis),
+      el("p", "muted", w.limit),
+      w.test ? el("p", "muted", w.test) : null,
+      r.companies.length ? details(`${r.companies.length} listed companies that use ${r.service}`, el("p", "muted", "Found by Backcast among the ASX companies it follows. They are not counted above."), ...r.companies.map((c) => div("trow", span("", c.name), span("muted", c.use)))) : null,
+      link(r.source.url, icon("external", 13), `From ${r.source.name} by ${r.source.by}`),
+    ].filter(Boolean));
+  });
+  return section("How long it might last", body);
+}
+const readAt = (x) => `Read ${x.readAt.slice(11, 16)} UTC, ${date(x.readAt)}.`;
 function detonateBrief(g) {
   const d = state.detonate;
   const s = g.stats || {};
-  const exposed = g.nodes.filter((n) => n.depth > 0 && n.status === "simulated");
-  const reliant = g.nodes.filter((n) => n.depth > 0 && n.status === "documented" && !n.unclear);
-  const unclear = g.nodes.filter((n) => n.depth > 0 && n.unclear);
+  const { hit, listed, unclear, later, unsure } = groups(g);
   const listedRow = (n) => btn("finding action", `Open ${n.name}`, () => select(n.id), div("row", el("strong", "", n.name)), el("small", "muted", n.relation || ""));
-  const later = g.nodes.filter((n) => n.depth > 0 && n.status !== "simulated" && n.status !== "documented");
+  const person = (n) => btn("finding action", `Open ${n.name}`, () => select(n.id), div("row", el("strong", "", n.name), n.exposedFromDay ? chip(`about day ${n.exposedFromDay}`, "mono") : null), el("small", "muted", n.relation || [...new Set((n.services || []).map((x) => x.service))].join(", ") || ""));
+  const [assumed, ...worked] = g.assumptions;
   return div(
     "brief sim",
-    div("brief-head", el("h2", "", `If ${g.target.name} fails`), el("p", "sim-setup muted", `Simulation · ${{ 24: "24 hours", 168: "7 days", 720: "30 days" }[d.hours]} · ${g.scenarioLabel}`), el("p", "muted", "Hypothetical. Not a forecast and not a real incident.")),
-    div("stats three", stat("Exposed", String(s.exposed ?? exposed.length), g.durationMatters === false ? (g.terms?.length ? "the same at every length" : "duration makes no difference") : `within ${g.horizonDays} day${g.horizonDays > 1 ? "s" : ""}`), stat("Later or unclear", String(s.pending ?? later.length)), stat("Deepest order", String(s.depth ?? 0))),
-    g.terms?.length ? section("What the length changes: what is owed", ...g.terms.map(termCard)) : null,
+    div("brief-head", el("h2", "", `If ${g.target.name} fails`), el("p", "sim-setup muted", `Simulation · ${lengthOf(d.hours)} · ${g.scenarioLabel}`), g.saved ? el("p", "notice saved-note", savedNote(g.saved)) : null, ...answer(g).map((line) => el("p", "lead", line)), el("p", "muted", "This is a what-if. It has not happened, and nobody has worked out how likely it is to happen.")),
+    needsSites(g) ? btn("btn outline", "Choose where you operate", () => left.querySelector(".grid-inputs")?.scrollIntoView({ block: "center", behavior: reduced() ? "auto" : "smooth" }), icon("pin", 15), "Choose where you operate") : !hit.length && tenantsOf(g) ? null : div("stats three", stat("Would feel it", String(s.exposed ?? hit.length), g.durationMatters === false ? "however long it lasts" : `within ${g.horizonDays} day${g.horizonDays > 1 ? "s" : ""}`), stat("Later or not certain", String(later.length + unsure.length)), stat("Steps away", String(s.depth ?? 0), s.depth ? "the furthest one hit" : null)),
+    g.nodes.some((n) => n.offMap) ? section("Not on the map: location not known", el("p", "muted", g.nodes.filter((n) => n.offMap).map((n) => n.name).join(", "))) : null,
+    assumed ? section(`What ${g.scenarioLabel} means here`, el("p", "", assumed)) : null,
+    d.targets?.targets.find((x) => x.id === g.target.id)?.recovery ? recoveryCard(g.target.id, d.hours) : null,
+    hit.length ? section("Who would feel it", ...hit.slice(0, 14).map(person), hit.length > 14 ? details(`${hit.length - 14} more`, ...hit.slice(14).map(person)) : null) : null,
+    later.length ? section("Who could feel it if it went on", ...later.slice(0, 20).map(person)) : null,
+    unsure.length ? section("Shown, but not counted", el("p", "muted", "Nothing found shows that these would be hit."), ...unsure.slice(0, 20).map((n) => div("unknown", icon("clock", 14), span("", `${n.name}${n.userStated ? ` · ${n.relation}` : n.assumed ? " · relies on one that is hit" : n.exposedFromDay ? " · may rely on it" : " · no sign that it uses this"}`)))) : null,
+    listed.length ? section("On record as using it", el("p", "muted", "From published contracts and lists. Nothing says how soon they would feel it, so they are not counted."), ...listed.slice(0, 40).map(listedRow)) : null,
+    unclear.length ? section("Listed as a tenant, use not clear", ...unclear.slice(0, 40).map(listedRow)) : null,
+    g.terms?.length ? section("What customers would be owed", ...g.terms.map(termCard)) : null,
+    g.contract ? section("What your contract says you are owed", el("p", "", g.contract.summary), ...(g.contract.totals || []).map((t) => div("trow", span("", t.length), span("mono", (t.owed || []).map((o) => `${o.currency || ""} ${o.amount ?? ""}`).join(", ") || "–"), span("muted", (t.can_terminate || []).length ? "you could end the contract" : ""))), g.contract.reporting ? el("small", "muted", g.contract.reporting) : null) : null,
+    g.observed ? section("A real loss of power, for scale", el("p", "", g.observed.statement), el("q", "", g.observed.evidence[0].quote), div("row", ...g.observed.evidence.map((v) => link(v.url, icon("external", 13), `AEMO notice ${v.noticeId}`)))) : null,
+    g.now?.price || g.now?.storm ? section("Latest price and storm risk",
+      g.now.price ? el("p", "", `Wholesale electricity cost ${g.now.price.audPerMwh < 0 ? "−" : ""}$${Math.abs(g.now.price.audPerMwh).toLocaleString("en-AU", { maximumFractionDigits: 2 })} (AUD) per MWh, in the five minutes from ${g.now.price.at.slice(11, 16)} UTC on ${date(g.now.price.at)}.`, el("small", "muted", ` ${readAt(g.now.price)}`)) : null,
+      g.now.storm ? el("p", "", `At ${g.now.storm.readAt.slice(11, 16)} UTC on ${date(g.now.storm.readAt)}, storm risk in ${g.now.city} for the next 48 hours was ${g.now.storm.level.toLowerCase()}, with gusts up to about ${g.now.storm.gustKmh} km/h${g.now.storm.estimated ? " (estimated)" : ""}.`) : null,
+      el("small", "muted", g.now.note)) : null,
+    worked.length ? section("How this was worked out", ...worked.map((a) => el("p", "assume", a))) : null,
     sameCount(g),
-    exposed.length ? section("Exposed in this scenario", ...exposed.slice(0, 14).map((n) => btn("finding action", `Open ${n.name}`, () => select(n.id), div("row", el("strong", "", n.name), n.exposedFromDay ? chip(`from day ${n.exposedFromDay}`, "mono") : null), el("small", "muted", n.relation || (n.services || []).map((x) => x.service).join(", ") || "")))) : null,
-    reliant.length ? section("Relies on it (contract or published list)", ...reliant.slice(0, 40).map(listedRow)) : null,
-    unclear.length ? section("Listed tenant, use unclear", ...unclear.slice(0, 40).map(listedRow)) : null,
-    later.length ? section("Not exposed at this horizon", ...later.slice(0, 10).map((n) => div("unknown", icon("clock", 14), span("", `${n.name}${n.userStated ? ` · ${n.relation}` : n.exposedFromDay ? ` · expected around day ${n.exposedFromDay}` : n.assumed ? " · reliance assumed only in the worst case" : " · no reliance seen"}`)))) : null,
-    g.observed ? section("A real loss of supply, for scale", el("p", "", g.observed.statement), el("q", "", g.observed.evidence[0].quote), div("row", ...g.observed.evidence.map((v) => link(v.url, icon("external", 13), `AEMO notice ${v.noticeId}`)))) : null,
-    section("Assumptions", ...g.assumptions.map((a) => el("p", "assume", a))),
     g.wouldChange?.length ? details("What would change this", ...g.wouldChange.map((x) => el("p", "", x))) : null,
-    g.openQuestions?.length ? section("Unknowns", ...g.openQuestions.map((x) => div("unknown", icon("question", 14), span("", x)))) : null,
-    g.contract ? section("Your contract", el("p", "", g.contract.summary), ...(g.contract.totals || []).map((t) => div("trow", span("", t.length), span("mono", (t.owed || []).map((o) => `${o.currency || ""} ${o.amount ?? ""}`).join(", ") || "–"), span("muted", (t.can_terminate || []).length ? "termination right" : ""))), g.contract.reporting ? el("small", "muted", g.contract.reporting) : null) : null,
-    details(`Calls · ${g.calls.length}`, ...g.calls.map(callCard)),
+    g.openQuestions?.length ? section("What nobody could tell us", ...g.openQuestions.map((x) => div("unknown", icon("question", 14), span("", x)))) : null,
+    g.calls.length ? details(`Who was asked · ${g.calls.length}`, ...g.calls.map(callCard)) : null,
   );
 }
 
@@ -1159,7 +1613,7 @@ function detonateBrief(g) {
 function moneyBrief(g) {
   return div(
     "brief",
-    moneyHead(g),
+    moneyHead(g, incidentMeta(g.incidentId)),
     ...amountCards(g, (id) => select(id)),
     moneyLedger(g, (id) => select(id)),
   );
@@ -1208,8 +1662,9 @@ function footprintForm() {
     f.gridDate = day.value;
     save("cascade-footprint-v3", f);
   };
-  left.replaceChildren(
-    head("Could a hack reach your company?", "Name the companies you buy from and sell to. Cascade looks for every path from a hacked company to yours."),
+  const known = details(
+    "I already know who I buy from and sell to",
+    el("p", "muted", "Name them and Cascade looks for every path from a hacked company to yours."),
     field("orgName", "Organisation", "Your organisation (stays on this device)"),
     field("domain", "Website domain", "example.com.au"),
     field("suppliers", "Suppliers and providers", "Comma separated, e.g. Telstra, Inghams", true),
@@ -1223,16 +1678,748 @@ function footprintForm() {
     btn("btn primary", "Find my exposure", runFootprint, icon("target", 16), "Find my exposure", icon("arrow", 15)),
     el("small", "muted", "Only the domain, names, states, sectors and grid day are sent to the exposure service. The organisation name stays in this browser."),
   );
+  known.classList.add("known");
+  // Someone who filled this in before finds it open.
+  known.open = !!(state.footprint.result || f.domain || f.suppliers.length || f.customers.length);
+  // Handed straight to the page, an absent note would be printed as the word "null".
+  left.replaceChildren(...[head("What does your day depend on?", "Say what you do, in your own words. Cascade works out what you rely on, who relies on you, and what has already happened to any of them."), state.footprint.context ? el("p", "muted", `You came here from the ${state.footprint.context.name} incident.`) : null, ...aboutForm(), known].filter(Boolean));
+}
+
+// ---------- your own situation ----------
+const privacy = () => `Your words go to two outside AI services${viaTelegraph() ? " through Telegraph" : ""}, so leave out names and anything private. It's free for you, up to ${VISITOR_SITUATIONS} times a day. All visitors share a daily total, so it can run out.`;
+// At least two letters in any language: punctuation, emoji and numbers alone cannot say what someone does.
+const hasWords = (text) => (String(text || "").match(/\p{L}/gu) || []).length >= 2;
+
+// ---------- the examples: one press opens the page and runs ----------
+// The example's words stay at the top of the page it opened, until the visitor runs something of their own there.
+function drawUsed() {
+  const u = state.used;
+  const box = $("#used");
+  box.hidden = !u || u.route !== state.route || !!state.selected;
+  const words = u ? `Example: \u201c${u.words}\u201d` : "";
+  if (box.textContent !== words) box.textContent = words;
+}
+function forgetUsed() {
+  state.used = null;
+  drawUsed();
+}
+let lastPress = -Infinity;
+/** Opens the page an example belongs to and runs it. Nothing of the visitor's own goes with it. */
+async function runExample(x) {
+  // The second tap of a double tap lands on whatever is there by then, so it is left out.
+  if (performance.now() - lastPress < 400) return;
+  lastPress = performance.now();
+  lastExample = x.key;
+  const f = state.footprint,
+    a = f.about,
+    d = state.detonate;
+  if (x.route === "footprint") {
+    // The words the visitor typed on the main screen are kept for when they come back.
+    if (a.text !== a.example) a.draft = a.text;
+    // Already on its way: the page is opened, and it is not asked for again.
+    const same = a.busy && a.example === x.words;
+    Object.assign(a, { text: x.words, example: x.words, domain: "", answers: {} });
+    if (!same) {
+      Object.assign(a, { result: null, error: null, busy: false, cases: null, lastCases: null, ripple: null, run: a.run + 1 });
+      Object.assign(f, { route: null, result: null, checking: false, checkError: null, context: null });
+    }
+  }
+  if (x.route === "detonate") {
+    const same = d.busy && d.example?.key === x.key;
+    Object.assign(d, { target: x.target, hours: x.hours, scenario: x.scenario, example: x });
+    if (!same) Object.assign(d, { result: null, day: null, error: null, busy: false });
+  }
+  state.used = { words: x.words, route: x.route, key: x.key };
+  state.selected = null;
+  await go(x.route, { id: x.incidentId || state.incidentId, replace: state.route === x.route });
+  if (state.route !== x.route) return;
+  sheet.open("half");
+  let run;
+  if (x.route === "footprint") run = runAbout();
+  if (x.route === "detonate") {
+    if (!(await loadTargets().then((t) => t.targets.some((y) => y.id === x.target), () => false))) return;
+    if (state.route !== "detonate" || d.example !== x) return;
+    await detonateControls();
+    run = runDetonate();
+  }
+  // Running closes a phone's keyboard by leaving what is focused, so the words are focused after it has started.
+  $("#used").focus({ preventScroll: true });
+  if (x.route === "providers") right.querySelector(".companies")?.closest("section")?.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
+  await run;
+}
+const exampleChip = (x) => {
+  const b = btn("try-chip", x.words, () => runExample(x), span("", x.words), span("sr-only", `, opens ${ROUTES[x.route].title}`));
+  b.dataset.example = x.key;
+  return b;
+};
+// On the main screen: what can be tried, one press each.
+function tryExamples() {
+  const { first, more } = mainExamples(state.index?.incidents);
+  const rest = div("try-list", ...more.map(exampleChip));
+  rest.id = "more-examples";
+  rest.hidden = !state.moreExamples;
+  const toggle = btn("textlink try-more", "More examples", () => {
+    state.moreExamples = !state.moreExamples;
+    rest.hidden = !state.moreExamples;
+    say();
+  }, "More examples");
+  const say = () => {
+    toggle.textContent = state.moreExamples ? "Fewer examples" : "More examples";
+    toggle.setAttribute("aria-expanded", String(state.moreExamples));
+  };
+  toggle.setAttribute("aria-controls", rest.id);
+  say();
+  const title = el("small", "muted", "Or press an example to run it:");
+  title.id = "try-title";
+  const box = el("section", "try", title, div("try-list", ...first.map(exampleChip)), rest, toggle);
+  box.setAttribute("aria-labelledby", title.id);
+  // An example that would lead nowhere is taken away: a failure that cannot be simulated, or a hack with no loss.
+  const drop = (keep) => {
+    for (const x of [...first, ...more]) if (!keep(x)) box.querySelector(`[data-example="${CSS.escape(x.key)}"]`)?.remove();
+  };
+  loadTargets().then(
+    (t) => drop((x) => !x.target || t.targets.some((y) => y.id === x.target)),
+    () => drop((x) => !x.target),
+  );
+  const loss = first.find((x) => x.route === "money");
+  if (loss) loadCascade(loss.incidentId).then((g) => publishedLoss(g) || drop((x) => x !== loss), () => {});
+  return box;
+}
+// Offered when today's runs are used up. The free simulation shows once its target is known to be there.
+function freeChoices() {
+  const targets = state.detonate.targets?.targets;
+  if (!targets) loadTargets().then(drawStatus, () => {});
+  const choices = freeExamples(state.index?.incidents).filter((x) => !x.target || targets?.some((y) => y.id === x.target));
+  return div("try-list", el("small", "muted", "These need no run:"), ...choices.map(exampleChip));
+}
+// The box on the home page. Pressing the button opens My situation and asks there.
+function askHere() {
+  const a = state.footprint.about;
+  const box = el("textarea");
+  // One line on a phone, so that the examples under the button are on screen too.
+  box.rows = 1;
+  box.maxLength = 300;
+  // After an example the box holds what the visitor had typed, not the example.
+  box.value = a.example && a.text === a.example ? a.draft || "" : a.text;
+  box.placeholder = "For example: I run a small cafe in Hobart";
+  box.setAttribute("aria-label", "Tell us what you do");
+  // On a phone the sheet opens low. Tapping the box raises it, so the button and where the words go are in view.
+  box.onfocus = () => {
+    if (sheet.snap === "peek") sheet.open("half");
+    // On a phone the box is below the hacks, so it is brought to the top with its button under it.
+    if (phone.matches) setTimeout(() => form.querySelector("h2")?.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" }), 250);
+  };
+  box.oninput = () => {
+    a.text = box.value;
+    form.classList.toggle("typed", !!box.value.trim());
+    renderFoot();
+  };
+  let sending = false;
+  const ask = async () => {
+    if (sending) return;
+    const text = box.value.trim();
+    if (text.length < 5) return box.focus(), toast("Write a few words about what you do.");
+    if (text.length > 300) return box.focus(), toast("Keep it to 300 characters or fewer.");
+    if (!hasWords(text)) return box.focus(), toast("Write a few words about what you do.");
+    if (text !== a.result?.about) a.answers = {};
+    // Nothing the visitor cannot see on this page is sent with their words.
+    Object.assign(a, { text, domain: "", example: null });
+    forgetUsed();
+    sending = true;
+    try {
+      await go("footprint");
+      runAbout();
+    } finally {
+      sending = false;
+    }
+  };
+  box.onkeydown = (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.preventDefault(), ask();
+  };
+  const title = el("h2", "", "Tell us what you do and see what could affect you");
+  title.tabIndex = -1;
+  const form = div(
+    "ask-home",
+    title,
+    el("label", "field", box),
+    btn("btn primary", "See what could affect me", ask, icon("target", 16), "See what could affect me", icon("arrow", 15)),
+    tryExamples(),
+    el("small", "muted", privacy()),
+  );
+  form.classList.toggle("typed", !!box.value.trim());
+  return form;
+}
+const DOMAIN_RE = /^(?=.{4,120}$)([a-z0-9-]+\.)+[a-z]{2,}$/i;
+const cleanDomainInput = (raw) => String(raw || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/:\d+$/, "");
+function aboutForm() {
+  const a = state.footprint.about;
+  const box = el("textarea");
+  box.rows = 3;
+  box.maxLength = 300;
+  box.value = a.text;
+  box.placeholder = "What you do, where, and who for. A sentence is enough.";
+  box.setAttribute("aria-label", "What you do");
+  box.oninput = () => (a.text = box.value);
+  const dom = el("input");
+  dom.type = "text";
+  dom.maxLength = 120;
+  dom.value = a.domain;
+  dom.placeholder = "example.com.au (optional)";
+  dom.setAttribute("aria-label", "Your website domain (optional)");
+  dom.oninput = () => (a.domain = dom.value);
+  const go = () => {
+    const words = a.text.trim();
+    if (words.length < 5) return box.focus(), toast("Write a few words about what you do.");
+    if (words.length > 300) return box.focus(), toast("Keep it to 300 characters or fewer.");
+    if (!hasWords(words)) return box.focus(), toast("Write a few words about what you do.");
+    const rawDom = a.domain.trim();
+    if (rawDom && !DOMAIN_RE.test(cleanDomainInput(rawDom))) return dom.focus(), toast("Enter a website domain like example.com.au, or leave it blank.");
+    // New words are a new situation, so earlier answers no longer apply.
+    if (a.text.trim() !== a.result?.about) a.answers = {};
+    a.example = null;
+    forgetUsed();
+    runAbout();
+  };
+  box.onkeydown = (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.preventDefault(), go();
+  };
+  dom.onkeydown = (e) => {
+    if (e.key === "Enter") e.preventDefault(), go();
+  };
+  const examples = div("examples", el("small", "muted", "Or press an example to run it:"), ...SITUATION_EXAMPLES.map((x) => btn("chip toggle", x, () => runExample(situationExample(x)), x)));
+  return [
+    el("label", "field", span("", "What do you do?"), box),
+    examples,
+    el("label", "field", span("", "Website domain (optional)"), dom),
+    btn("btn primary about-go", "Show what I depend on", go, icon("target", 16), "Show what I depend on", icon("arrow", 15)),
+    el("small", "muted", privacy()),
+    details(
+      "How this works",
+      el("p", "muted", `Two miners from different builders are asked the same question${viaTelegraph() ? " through Telegraph" : ""}. Their answers come from general knowledge, with no source.`),
+      el("p", "muted", "If you add a website, public DNS and web services are also checked (#6763, #6769). The website is not sent to those two miners."),
+      el("p", "muted", "If you name a carrier, host or supplier that is not in Cascade's saved maps, recent outage and cyber incident news is checked (#6762)."),
+      el("p", "muted", `Each run may cost this site up to 0.06 in test money, not real money (0.08 with a website). Answering a follow-up question does not use up one of your ${VISITOR_SITUATIONS}. The same question asked again within 3 hours gets the saved answer, and an example keeps its answer for a day, with the last one shown for up to a week when a new run is not possible.`),
+    ),
+  ];
+}
+async function runAbout() {
+  const a = state.footprint.about;
+  // An example is sent as its own words alone, on a second try too.
+  const example = !!a.example && a.example === a.text.trim();
+  const clean = example ? "" : cleanDomainInput(a.domain);
+  const payload = { text: a.text.trim(), answers: example ? [] : Object.entries(a.answers).map(([q, x]) => ({ q, a: x })), ...(clean ? { domain: clean } : {}) };
+  const sent = JSON.stringify(payload);
+  // The same words already on their way are not sent again.
+  if (a.busy && a.sent === sent) return;
+  const run = ++a.run;
+  a.sent = sent;
+  a.spent = false;
+  a.busy = true;
+  a.error = null;
+  a.opened.clear();
+  a.final = false;
+  a.cases = null;
+  a.ripple = null;
+  Object.assign(state.footprint, { route: null, checking: false, checkError: null });
+  if (state.selected) select(null);
+  paint({ fit: false });
+  renderRight();
+  showWaiting();
+  renderFoot();
+  try {
+    const r = await request("/api/situation", payload, 45000);
+    if (run !== a.run) return;
+    a.result = r;
+  } catch (e) {
+    if (run !== a.run) return;
+    a.result = null;
+    a.error = whyFailed(e, `Neither ${service()} gave an answer that could be read.`);
+    a.final = !!(e.limited || e.final);
+    a.spent = example && e.status === 429;
+  }
+  a.busy = false;
+  if (state.route !== "footprint") return;
+  // The answer is drawn on the full map and the view fits it, like the main screen.
+  paint();
+  renderRight();
+  if (a.error) sheet.open(phone.matches && a.spent ? "full" : "half");
+  else right.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
+}
+const listOf = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+// On a result, the two that answered are the first and second AI service. Their names and numbers are under
+// "How this works" and "Calls".
+function aboutBrief() {
+  const a = state.footprint.about;
+  // The message at the top of the panel says both, so nothing older is left under it.
+  if (a.busy || a.error) return div("brief");
+  const r = a.result;
+  if (!r) return null;
+  const heard = r.heard.filter((h) => h.usable);
+  const onMap = async (x, need, name) => {
+    const at = $("#scroll").scrollTop;
+    a.cases = null;
+    a.ripple = null;
+    state.footprint.route = { incidentId: x.incidentId, via: x.node, viaName: name, route: "suggested", place: r.place, statement: saidBy(name) ? `You named ${name}` : `${aService()} suggested that you may rely on ${name} for ${need.said[0].what}. Nobody has checked it` };
+    if (x.incidentId !== state.incidentId) await openIncident(x.incidentId);
+    paint();
+    renderRight();
+    $("#scroll").scrollTop = at; // the card just pressed stays where it was
+    stage.select("you");
+  };
+  const onDnsMap = async (x) => {
+    const at = $("#scroll").scrollTop;
+    a.cases = null;
+    state.footprint.route = { ...x, place: r.place };
+    if (x.incidentId !== state.incidentId) await openIncident(x.incidentId);
+    paint();
+    renderRight();
+    $("#scroll").scrollTop = at;
+    if (x.via) stage.select("you");
+  };
+  // Incidents on record that involve an organisation the miners named, one card each. An organisation that is only
+  // linked to incidents says so once, and stays out of "What has happened".
+  const named = new Map();
+  for (const need of [...r.needs, ...r.serves]) for (const n of need.names) if (n.record.length && !named.has(n.name)) named.set(n.name, { need, n });
+  const words = (s) => ` ${s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+  const own = words([r.about, ...r.answers.map((x) => x.a)].join(" "));
+  const saidBy = (name) => own.includes(words(name));
+  const recordCard = ({ need, n }) => {
+    const hit = n.record.filter((x) => x.standing !== "possible");
+    const x = hit[0] || n.record[0];
+    const others = listOf(n.record.map((y) => y.origin));
+    const b = btn(
+      "route action",
+      `Show ${n.name} on the ${x.origin} map`,
+      () => onMap(x, need, n.name),
+      div("row", chip(n.name), hit.length && x.start ? span("muted mono", date(x.start, true)) : null),
+      el("p", "", hit.length ? `${incidentMeta(x.incidentId)?.title || "Incident"} at ${x.origin}. ${x.says}.` : `Linked to the ${n.record.length > 1 ? "incidents" : "incident"} at ${others}. No source says ${n.record.length > 1 ? "any of them" : "it"} reached ${n.name}.`),
+      el("small", "muted", `You would meet it through ${need.label.toLowerCase()}. ${saidBy(n.name) ? `You named ${n.name} yourself.` : `That you use ${n.name} is suggested by AI, not checked.`}`),
+    );
+    if (state.footprint.route?.via === x.node && state.footprint.route.incidentId === x.incidentId) b.setAttribute("aria-current", "true");
+    return b;
+  };
+  const reached = [...named.values()].filter(({ n }) => n.record.some((x) => x.standing !== "possible")).map(recordCard);
+  const linked = [...named.values()].filter(({ n }) => n.record.every((x) => x.standing === "possible")).map(recordCard);
+  // Shown openly: both services gave the name, Cascade has its own record of it, or the visitor typed it. An answer
+  // saved before names were marked is judged the same way from what it holds.
+  const open = (n) => n.open ?? (n.by.length > 1 || n.record.length > 0);
+  const unsure = [...r.needs, ...r.serves].map((need) => ({ label: need.label, names: need.names.filter((n) => !open(n) && !saidBy(n.name)).map((n) => n.name) })).filter((x) => x.names.length);
+  const suggested = (need) => need.names.filter((n) => open(n) && !saidBy(n.name)).map((n) => n.name);
+  const typed = (need) => need.names.filter((n) => saidBy(n.name)).map((n) => n.name);
+  const strand = (need, down = false) =>
+    div(
+      "strand",
+      div("row", el("strong", "", need.label), need.agreed == null ? null : chip(need.agreed ? `Both ${service()}s` : `One ${service()}`, need.agreed ? "agreed" : "")),
+      ...need.said.map((s) =>
+        div(
+          "said",
+          need.said.length > 1 ? el("small", "muted", aiName(r, s.miner)) : null,
+          el("p", "", s.what),
+          s.behind ? el("p", "behind", span("muted", down === true ? "Further on: " : "Behind that: "), s.behind) : null,
+          s.ifLost ? el("p", "behind", span("muted", down === true ? "AI suggests, if you stopped: " : "AI suggests, if it stopped: "), s.ifLost) : null,
+        ),
+      ),
+      typed(need).length ? el("small", "muted", `You named: ${listOf(typed(need))}`) : null,
+      suggested(need).length ? el("small", "muted", `Suggested by AI, not checked: ${listOf(suggested(need))}`) : null,
+      down === true ? null : whatIf(need),
+      ...need.alike.map((x) => btn("textlink", `Open the ${x.origin} incident`, () => go("affected", { id: x.incidentId }), `It has happened in this industry: ${x.origin}${x.start ? `, ${date(x.start, true)}` : ""}`)),
+    );
+  const metaLine = [...r.answers.map((x) => x.a), ...(r.domain ? [r.domain] : [])];
+  return div(
+    "brief about",
+    div("brief-head", el("h2", "", "Your situation in short"), el("p", "about-words", r.about), isExample({ text: r.about, answers: r.answers, domain: r.domain }) ? el("p", "muted answer-made", r.reusedAt ? `Saved answer, made ${utc(r.reusedAt)}.` : "Answer made just now.") : null, r.older ? el("p", "notice saved-note", `${savedNote({ at: r.reusedAt, why: r.older })} Power, port and news details are left out, because this is more than a day old.`) : null, r.place?.closest ? el("p", "muted", capitalNote(r.place.closest, r.states[0], ownWords(r))) : null, metaLine.length ? el("p", "muted", metaLine.join(" · ")) : null),
+    // With one answer there is nothing to compare it with, and the reader is told before the list, not after it.
+    heard.length === 1 ? el("p", "notice", `Only one of the two ${service()}s gave an answer that could be read, so nothing here has a second opinion.`) : null,
+    a.cases ? caseSection(r) : null,
+    shortAnswer(r),
+    el("p", "muted short-more", "The full answer is below. Tap a heading to open it."),
+    fold(section(
+      "What you rely on",
+      el("p", "muted", "If one of these stopped, it could stop you too. Suggested by AI from general knowledge, with no source."),
+      ...(r.needs.length ? r.needs.map((x) => strand(x)) : [el("p", "muted", "Neither answer listed anything you rely on.")]),
+      unsure.length
+        ? details(
+            "Other names, suggested by one AI and not checked",
+            el("p", "muted", "Only one of the two gave each of these, and Cascade has no record of it. Check that it exists before you act on it."),
+            ...unsure.map((x) => el("p", "", el("strong", "", `${x.label}: `), listOf(x.names))),
+          )
+        : null,
+    )),
+    ...r.heard
+      .filter((h) => h.partialNeeds?.length)
+      .map((h) =>
+        details(
+          `Other things to check: ${aiName(r, h.miner)}, partial reply`,
+          el("p", "muted", "Only part of this answer was readable. These suggestions do not count as a second opinion and did not add names or links to the map."),
+          ...h.partialNeeds.map((n) => div("strand", el("strong", "", n.label), el("p", "", n.what))),
+        ),
+      ),
+    fold(furtherSection(r, saidBy)),
+    fold(section("Who relies on you", ...(r.serves.length ? r.serves.map((x) => strand(x, true)) : [el("p", "muted", "Neither answer said who relies on you.")]))),
+    r.ask.length ? fold(askMore(r)) : null,
+    fold(section(
+      "What has happened",
+      ...(reached.length ? reached : [el("p", "muted", `Cascade has no incident on record that reached an organisation the ${service()}s named. It tracks a limited number of incidents, so this is not an all-clear.`)]),
+      ...(r.gridRoutes || []).map(gridRoute),
+    )),
+    fold(dnsSection(r.dns, r.dnsRoutes, onDnsMap)),
+    fold(newsSection(r.news, r.reusedAt)),
+    fold(gridSection(r.grid, r.reusedAt)),
+    linked.length ? fold(section("Linked to an incident, not known to be hit", ...linked)) : null,
+    fold(ripplePanel(r, rippleCtx()), "reach"),
+    fold(nextSection(r)),
+    fold(section(
+      "How this was asked",
+      r.reusedAt ? el("p", "muted", `This is the answer saved at ${r.reusedAt.slice(11, 16)} UTC for the same question. Nobody was asked or paid again.`) : null,
+      el("p", "", heard.length > 1 ? `Two ${service()}s were asked the same question separately. They agreed on ${r.agreed} of ${r.needs.length + r.serves.length} kinds of thing.` : `Only one ${service()} gave an answer that could be read, so nothing here has a second opinion.`),
+      ...r.heard.filter((h) => !h.usable).map((h) => el("p", "muted", `${aiName(r, h.miner)}: ${h.why.charAt(0).toLowerCase()}${h.why.slice(1)}.`)),
+      el("small", "muted", "Agreement means two models think alike. It is not proof, and none of this is medical, safety or financial advice."),
+      details(
+        "How this works",
+        ...r.heard.map((h) => el("p", "muted", `${aiName(r, h.miner)}: ${h.miner}${h.id ? `, miner #${h.id}` : ""}${viaTelegraph() ? " on Telegraph" : ""}.`)),
+        el("p", "muted", "Each is asked the same question and answers from general knowledge, with no source."),
+      ),
+      r.calls.length ? details(`Calls · ${r.calls.length}`, ...r.calls.map(callCard)) : null,
+    )),
+  );
+}
+// ---------- what to watch and do next, for your own situation ----------
+/** Everything the person wrote: their words and their answers to the follow-up questions. */
+const ownWords = (r) => [r.about, ...(r.answers || []).map((x) => x.a)].join(". ");
+const nearbyNow = new Map();
+// The short answer at the top and the section below share one reading, so it is asked for once.
+function readNear(r) {
+  const state = r.states[0];
+  // Only the state and the town go into the address. What the person wrote stays out of it.
+  const town = r.town || "";
+  // A saved example answer costs nothing, so only what is already saved is read beside it.
+  const kept = r.reusedAt && isExample({ text: r.about, answers: r.answers, domain: r.domain });
+  const key = `${state} ${town}${kept ? " kept" : ""}`;
+  if (!nearbyNow.has(key))
+    nearbyNow.set(key, request(`/api/situation?near=${state}&place=${encodeURIComponent(town)}${kept ? "&kept=1" : ""}`, null, 30000).then((d) => d.now).catch(() => {
+      nearbyNow.delete(key);
+      return null;
+    }));
+  return nearbyNow.get(key);
+}
+// The first thing a visitor reads: three short answers, all from what the page already holds.
+function shortAnswer(r) {
+  const x = inShort(r);
+  const state = r.states[0];
+  const near = div("short-near");
+  const doFirst = div("short-do");
+  const step = () => el("p", "", x?.do || "Add a few more words about what you do, and ask again.");
+  doFirst.append(step());
+  const show = (now) => {
+    const n = nearShort(state, now, r.grid);
+    near.replaceChildren(
+      ...[
+        ...n.lines.map((t, i) => el("p", n.act && !i ? "notice" : "", t)),
+        n.read ? el("small", "muted", n.read) : null,
+        !state && r.ask.length ? btn("btn outline", "Choose your state", askState, icon("pin", 15), "Choose your state") : null,
+      ].filter(Boolean),
+    );
+    doFirst.replaceChildren(
+      ...(n.act
+        ? [el("p", "", "Check the Bureau's warnings before you travel or open."), link("https://www.bom.gov.au/australia/", icon("external", 13), "Bureau of Meteorology")]
+        : [step()]),
+    );
+  };
+  if (state) {
+    near.append(el("p", "muted", "Checking near you…"));
+    readNear(r).then(show);
+  } else show(null);
+  // The question is asked further down, and answering it does not use up a run.
+  function askState() {
+    const d = [...right.querySelectorAll(".fold")].find((x) => x.querySelector(".chip.toggle"));
+    if (!d) return;
+    d.open = true;
+    d.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
+    d.querySelector(".chip.toggle").focus({ preventScroll: true });
+  }
+  const part = (title, ...kids) => div("short-part", el("h3", "", title), ...kids);
+  return div(
+    "short",
+    part(
+      "What could stop you first",
+      ...(x
+        ? [
+            // The thing as the AI named it, with its group small beside it.
+            x.what ? el("p", "short-main", span("short-what", x.what), " ", el("small", "muted short-group", x.label)) : el("p", "short-main", x.label),
+            x.loss ? el("p", "", span("muted", "If it stopped: "), `${x.loss}.`) : null,
+            el("small", "muted", `Suggested by AI, not checked.${x.why ? ` ${x.why}` : ""}`),
+          ]
+        : [el("p", "", "Neither answer listed anything you rely on, so we can't say.")]),
+    ),
+    part("What's happening near you now", near),
+    part("One thing to do first", doFirst),
+  );
+}
+// Everything under the short answer starts folded. What was opened stays open when the page is drawn again.
+function fold(sec, name) {
+  if (!sec) return null;
+  const title = sec.querySelector(".sec-title");
+  const opened = state.footprint.about.opened;
+  // A part whose heading changes as it is used goes by one name throughout.
+  const key = name || title.textContent;
+  const d = el("details", "fold", el("summary", "", title), ...sec.childNodes);
+  d.open = opened.has(key);
+  d.ontoggle = () => opened[d.open ? "add" : "delete"](key);
+  sec.replaceChildren(d);
+  return sec;
+}
+function watchCard(r) {
+  if (!r.states[0]) return el("p", "muted", "Say which state or territory you are in, above, to see the storm risk near you.");
+  const body = div("watch", el("p", "muted", "Reading the storm risk near you…"));
+  readNear(r).then((now) => {
+    const w = watchWords(now, ownWords(r));
+    body.replaceChildren(...[
+      w.storm ? el("p", w.storm.act ? "notice" : "", w.storm.text, w.storm.act ? " Check the Bureau's warnings before you travel or open." : null) : null,
+      w.price ? el("p", "", w.price.text, el("small", "muted", ` ${w.price.read}`)) : null,
+      w.note ? el("p", "muted", w.note) : null,
+      now?.calls?.length ? details(`Calls · ${now.calls.length}`, ...now.calls.map(callCard)) : null,
+    ].filter(Boolean));
+  });
+  return body;
+}
+function nextSection(r) {
+  const reach = tell(r);
+  return section(
+    "What to watch and do next",
+    watchCard(r),
+    ...nextSteps(r).map((s) => div("next-step", el("strong", "", s.label), el("p", "", s.do), el("small", "muted", s.why))),
+    reach ? div("next-step", el("strong", "", "The people who rely on you"), el("p", "", reach)) : null,
+    el("small", "muted", "These steps are Cascade's own suggestions, chosen from the list above. They are ordinary preparation, not a sign that anything is about to fail."),
+    el("p", "", el("strong", "", "Official pages to follow")),
+    ...follow(r).map((f) => div("row wrap", link(f.url, icon("external", 13), f.name), el("small", "muted", f.for))),
+  );
+}
+// One or two questions whose answers change the list. Nothing is sent until the button is pressed.
+// ---------- further along the chain: what the companies you may rely on rely on themselves ----------
+function furtherSection(r, saidBy) {
+  const names = [...new Map(r.needs.flatMap((need) => need.names.filter((n) => n.relies?.length).map((n) => [n.org, { need, n }]))).values()];
+  if (!names.length) return null;
+  const from = (x) => {
+    const s = x.source;
+    const when = s.publishedAt ? `, ${date(s.publishedAt, true)}` : "";
+    return s.url ? link(s.url, `${s.publisher || "Source"}${when}`) : span("muted", `${s.publisher || "Source"}${when}`);
+  };
+  const row = (x) => div("hop", el("p", "", `${x.says}.`), el("small", "", from(x)), ...hops(x.then, x.name));
+  // Providers seen only in public records are one line, after what a document says.
+  function hops(list, whose) {
+    const web = list.filter((x) => x.how !== "document");
+    return [
+      ...list.filter((x) => x.how === "document").map(row),
+      web.length ? div("hop", el("p", "", `${whose}${whose.endsWith("s") ? "'" : "'s"} website or email uses ${listOf(web.map((x) => x.name))}.`), el("small", "", from(web[0]))) : null,
+    ].filter(Boolean);
+  }
+  return section(
+    "Further along the chain",
+    el("p", "muted", "What the companies on your list depend on themselves. Each line comes from a published document or a public record. It shows who relies on whom, not that anything has failed."),
+    ...(r.shared || []).slice(0, 2).map((x) => el("p", "", el("strong", "", x.name), ` is used by ${listOf(x.under)}, so one failure there could touch ${x.under.length === 2 ? "both" : "all of them"}.`)),
+    ...names.map(({ need, n }) => {
+      const d = details(`${n.name} · ${n.relies.length}`, el("p", "muted", `You would meet it through ${need.label.toLowerCase()}. ${saidBy(n.name) ? `You named ${n.name} yourself.` : `That you use ${n.name} is suggested by AI, not checked.`}`), ...hops(n.relies, n.name));
+      d.classList.add("further");
+      return d;
+    }),
+    el("small", "muted", "Only companies on Cascade's saved maps can be followed this way, and these lists are not complete."),
+  );
+}
+// ---------- best, baseline and worst case for your own situation ----------
+const daysOf = (n) => `${n} ${n === 1 ? "day" : "days"}`;
+const dollars = (n) => `A$${n.toLocaleString("en-AU")}`;
+function whatIf(need) {
+  const b = btn("textlink", "What if this failed?", () => openCase(need.kind), "What if this failed?");
+  b.setAttribute("aria-label", `What if this failed? ${need.label}`);
+  return b;
+}
+function openCase(kind) {
+  const a = state.footprint.about;
+  // Figures already typed stay when another thing is tried.
+  a.ripple = null;
+  const delay = a.result?.delays?.[kind] || null;
+  const fresh = startCase(kind, delay);
+  const prev = a.cases || a.lastCases;
+  // Personal figures (cover, share, takings) carry over when switching what fails; starting days reflect any sourced delay for the picked item.
+  const keepDays = prev && prev.thing === kind;
+  a.cases = prev
+    ? { ...prev, thing: kind, days: keepDays ? prev.days : fresh.days, sourced: keepDays ? prev.sourced || fresh.sourced : fresh.sourced }
+    : fresh;
+  a.lastCases = a.cases;
+  state.footprint.route = null;
+  state.selected = null;
+  stage.select(null);
+  paint();
+  renderRight();
+  sheet.open("half");
+  right.querySelector(".mine")?.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
+}
+function caseSection(r) {
+  const a = state.footprint.about;
+  const c = a.cases;
+  const out = div("case-out");
+  const redraw = () => {
+    a.lastCases = c;
+    out.replaceChildren(...caseOutcome(r, c));
+    paint({ fit: false });
+  };
+  const pick = (items, at, label, set) => {
+    const s = div("segment", ...items.map(([v, text], i) => {
+      const b = btn("seg", text, () => {
+        set(v);
+        s.style.setProperty("--i", String(i));
+        for (const x of s.children) x.setAttribute("aria-pressed", String(x === b));
+        redraw();
+      }, text);
+      b.setAttribute("aria-pressed", String(v === at));
+      return b;
+    }));
+    s.setAttribute("aria-label", label);
+    s.style.setProperty("--i", String(items.findIndex(([v]) => v === at)));
+    return s;
+  };
+  const number = (label, value, set, more = {}) => {
+    const i = el("input");
+    Object.assign(i, { type: "number", min: "0", step: "1", inputMode: "numeric", value: value ?? "", ...more });
+    i.setAttribute("aria-label", label);
+    i.oninput = () => {
+      set(i.value);
+      redraw();
+    };
+    return i;
+  };
+  const field = (label, ...x) => div("field", span("", label), ...x);
+  const back = furtherBack(r.needs);
+  const thing = [...r.needs, ...back].find((n) => n.kind === c.thing);
+  const which = el("select");
+  const group = (label, list) => {
+    const g = el("optgroup");
+    g.label = label;
+    g.append(...list.map((n) => {
+      const o = el("option", "", n.label);
+      o.value = n.kind;
+      return o;
+    }));
+    return g;
+  };
+  which.append(...[group("What you rely on", r.needs), back.length ? group("Further back", back) : null].filter(Boolean));
+  which.value = c.thing;
+  which.setAttribute("aria-label", "What fails");
+  which.onchange = () => openCase(which.value);
+  const s = section(
+    `If this failed: ${thing.label.toLowerCase()}`,
+    field("What fails", which),
+    pick(Object.entries(CASES), c.case, "Case", (v) => (c.case = v)),
+    out,
+    details(
+      "Change the assumptions",
+      field("How long it lasts, in days", div("trio", ...Object.entries(CASES).map(([k, name]) => el("label", "", span("muted", name), number(`${name}, days`, c.days[k], (v) => (c.days = { ...c.days, [k]: v })))))),
+      field("Days you could carry on without it", number("Days you could carry on without it", c.cover, (v) => (c.cover = v))),
+      field("How much of your work it would stop", pick([[0.25, "A quarter"], [0.5, "Half"], [1, "All of it"]], c.share, "How much of your work it would stop", (v) => (c.share = v))),
+      field("What you take on a normal day, in A$ (optional)", number("What you take on a normal day", c.takings, (v) => (c.takings = v))),
+      el("small", "muted", "The figure stays in this page and is not sent anywhere."),
+    ),
+    btn("btn outline", "Close this and go back to the incident map", () => {
+      a.cases = null;
+      stage.select(null);
+      paint();
+      renderRight();
+    }, icon("map", 15), "Back to the incident map"),
+  );
+  s.classList.add("mine");
+  s.querySelector("details").open = true;
+  out.replaceChildren(...caseOutcome(r, c));
+  return s;
+}
+function caseOutcome(r, c) {
+  const x = workOut(r, c);
+  const rows = allCases(r, c);
+  const t = tidy(c);
+  const muddled = t.days.best > t.days.baseline || t.days.baseline > t.days.worst;
+  const part = { 0.25: "A quarter of your work", 0.5: "Half of your work" }[x.share] || "Your work";
+  const delay = r.delays?.[c.thing] || null;
+  const sourced = (c.sourced || []).filter((k) => CASES[k]);
+  const delayNote =
+    delay?.status === "checked" && sourced.length
+      ? div(
+          "said",
+          el(
+            "p",
+            "",
+            span("muted", `Starting ${listOf(sourced.map((k) => CASES[k].toLowerCase()))}${delay.kind ? ` (${delay.kind})` : ""} from a ${r.reusedAt ? `reading taken ${utc(r.reusedAt)}` : "live reading"}: `),
+            delay.summary,
+            delay.source ? ` Source: ${delay.source}${delay.asOf ? ` (${date(delay.asOf, true)})` : ""}.` : "",
+          ),
+          delay.url ? link(delay.url, icon("external", 13), delay.source || "Source") : null,
+          delay.caveat ? el("small", "muted", delay.caveat) : null,
+        )
+      : delay?.status === "not-checked"
+        ? el("p", "muted", `Delay figure: not checked (${delay.reason}). Starting days use Cascade's editable defaults.`)
+        : null;
+  const footnote =
+    delay?.status === "checked" && sourced.length === 3
+      ? `A simulation, not a forecast. Starting days come from the source above, and you can change any of them. What relies on what is read from the ${service()}s' words. On the map only you have a real position, and only when you gave one state.`
+      : delay?.status === "checked" && sourced.length
+        ? `A simulation, not a forecast. The ${listOf(sourced.map((k) => CASES[k].toLowerCase()))} day starts from the source above; other days start at Cascade's editable defaults, so put in your own. What relies on what is read from the ${service()}s' words. On the map only you have a real position, and only when you gave one state.`
+        : `A simulation, not a forecast. The days start at figures Cascade picked, with no evidence behind them, so put in your own. What relies on what is read from the ${service()}s' words. On the map only you have a real position, and only when you gave one state.`;
+  return [
+    el("p", "", `${x.says} It lasts ${daysOf(x.lasts)}.`),
+    el("p", "case-line", x.stopped ? `${part} stops for ${daysOf(x.stopped)}${x.cover ? `, from day ${x.cover + 1}` : ""}.` : x.lasts ? "You carry on: what you have in hand lasts longer than the stoppage." : "Nothing stops at 0 days."),
+    x.lost == null || !x.stopped ? null : el("p", "", `${dollars(x.lost)} in takings at risk, from your own figure and before anything you catch up later.`),
+    delayNote,
+    ...x.also.map((n) => el("p", "", span("muted", "Also fails: "), `${n.label}. ${aiName(r, n.miner)} said it relies on "${n.words}".`)),
+    x.case !== "best" && !x.also.length ? el("p", "muted", `The ${service()}s did not name anything else of yours that relies on this, so the chain ends here.`) : null,
+    x.notice.length ? el("p", "", span("muted", "Who would notice: "), `${listOf(x.notice.map((n) => `${n.label.toLowerCase()} (${n.said[0].what})`))}.`) : null,
+    div("case-table", ...rows.map((y) => {
+      const d = div("", el("strong", "", CASES[y.case]), span("", y.stopped ? `Stopped ${daysOf(y.stopped)}` : "You carry on"), y.lost == null ? null : span("", dollars(y.lost)), span("muted", y.also.length ? `${y.also.length + 1} things fail` : "1 thing fails"));
+      if (y.case === x.case) d.setAttribute("aria-current", "true");
+      return d;
+    })),
+    muddled ? el("p", "notice", "Your best case lasts longer than a worse one. Check the days below.") : null,
+    el("small", "muted", footnote),
+  ].filter(Boolean);
+}
+function askMore(r) {
+  const a = state.footprint.about;
+  const again = btn("btn outline", "Update with my answers", () => {
+    a.example = null;
+    forgetUsed();
+    runAbout();
+  }, "Update with my answers", icon("arrow", 15));
+  again.disabled = !r.ask.some((x) => a.answers[x.q]);
+  return section(
+    "To get closer to your situation",
+    ...r.ask.map((x) =>
+      div(
+        "field",
+        span("", x.q),
+        div("chips", ...x.options.map((o) => {
+          const b = btn("chip toggle", o, () => {
+            if (a.answers[x.q] === o) delete a.answers[x.q];
+            else a.answers[x.q] = o;
+            for (const c of b.parentNode.children) c.setAttribute("aria-pressed", String(a.answers[x.q] === c.textContent));
+            again.disabled = !r.ask.some((y) => a.answers[y.q]);
+          }, o);
+          b.setAttribute("aria-pressed", String(a.answers[x.q] === o));
+          return b;
+        })),
+      ),
+    ),
+    again,
+  );
 }
 async function runFootprint() {
   const f = state.footprint.input;
-  right.replaceChildren(div("loading", span("spinner"), el("p", "muted", "Tracing routes through every cascade…")));
-  sheet.open("half");
+  // The panel shows one result at a time: the last one asked for.
+  Object.assign(state.footprint.about, { result: null, error: null, busy: false, run: state.footprint.about.run + 1, ripple: null });
+  Object.assign(state.footprint, { result: null, checking: true, checkError: null });
+  right.replaceChildren();
+  showWaiting();
   try {
     const { orgName, ...rest } = f;
     const r = await request("/api/footprint", { ...rest, orgName: "Your organisation" }, 45000);
     r.self.name = orgName || "Your organisation";
-    state.footprint.result = r;
+    Object.assign(state.footprint, { result: r, checking: false });
     state.footprint.route = r.routes.find((x) => x.via) || null;
     if (state.footprint.route && state.footprint.route.incidentId !== state.incidentId) await openIncident(state.footprint.route.incidentId);
     paint();
@@ -1240,14 +2427,19 @@ async function runFootprint() {
     if (state.footprint.route) stage.select("you");
     right.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
   } catch (e) {
-    right.replaceChildren(el("p", "notice", e.limited || "The exposure check failed. Try again."));
+    Object.assign(state.footprint, { checking: false, checkError: { why: whyFailed(e, "The exposure check could not be run."), final: !!(e.limited || e.final) } });
+    drawStatus();
+    sheet.open("half");
   }
 }
 // Your side of a shared provider is read now; the other organisation's side is what its saved map recorded.
 const routeDates = (x) => [x.checkedAt ? `Checked live ${date(x.checkedAt, true)}` : "Live check date not given", x.mapDate ? `map saved ${date(x.mapDate, true)}` : "map date not given"].join(" · ");
 function footprintBrief(g) {
+  const about = aboutBrief();
   const r = state.footprint.result;
+  if (about) return about;
   if (!r) return div("brief");
+  if (state.footprint.checking) return div("brief");
   const pick = async (x) => {
     state.footprint.route = x;
     if (x.incidentId !== state.incidentId) await openIncident(x.incidentId);
@@ -1271,9 +2463,97 @@ function footprintBrief(g) {
           })
         : [el("p", "muted", "No route found. Add suppliers, customers or a domain.")]),
     ),
+    dnsCrossCheckSection(r.dnsCheck),
     gridSection(r.grid),
     sociSection(r.soci),
-    section("How this was asked", r.calls?.length ? details(`Calls · ${r.calls.length}`, ...r.calls.map(callCard)) : el("small", "muted", "No miner was asked: these routes come from saved maps.")),
+    section("How this was asked", r.calls?.length ? details(`Calls · ${r.calls.length}`, ...r.calls.map(callCard)) : el("small", "muted", "No outside service was asked: these routes come from saved maps.")),
+  );
+}
+function dnsSection(dns, routes = [], onPick) {
+  if (!dns) return null;
+  const checked = dns.status === "checked";
+  const matched = (routes || []).slice(0, 12).map((x) => {
+    const b = btn(
+      "route action",
+      `Show ${x.viaName} on the ${x.origin} map`,
+      () => onPick(x),
+      div("row", chip(x.provider || "shared provider"), badge(x.status || "observed"), span("muted mono", x.origin)),
+      el("p", "", x.statement),
+      el("small", "muted", routeDates(x)),
+    );
+    if (state.footprint.route?.via === x.via && state.footprint.route.incidentId === x.incidentId && state.footprint.route.provider === x.provider) b.setAttribute("aria-current", "true");
+    return b;
+  });
+  return section(
+    "Public DNS and web check",
+    div("row wrap", chip(dns.domain, "mono"), badge(checked ? "observed" : "unknown", checked ? "Checked live" : "Not checked"), dns.checkedAt ? span("muted mono", date(dns.checkedAt, true)) : null),
+    checked && dns.providers?.length ? div("row wrap", ...dns.providers.map((p) => chip(p))) : null,
+    checked && dns.hosts?.length ? el("small", "muted mono", `NS: ${dns.hosts.join(", ")}${dns.resolver ? ` · ${dns.resolver}` : ""}`) : null,
+    ...(dns.checks || []).map((c) =>
+      div(
+        "row wrap",
+        badge(c.status === "checked" ? "observed" : "unknown", c.status === "checked" ? "Checked" : "Not checked"),
+        el("small", "muted", c.status === "checked" ? `${c.source}${c.providers?.length ? `: ${c.providers.join(", ")}` : ": no tracked provider matched"}` : `${c.source}: not checked (${c.reason})`),
+      ),
+    ),
+    dns.crossCheck ? el("small", "muted", dns.crossCheck.result) : null,
+    ...(matched.length
+      ? matched
+      : [el("p", "muted", checked && dns.providers?.length ? "None of Cascade's tracked incidents share these providers. Cascade tracks a limited number of incidents, so this is not an all-clear." : dns.note)]),
+    checked && dns.providers?.length ? el("small", "muted", dns.note) : null,
+  );
+}
+function newsSection(news, readAt) {
+  if (!news) return null;
+  const checked = news.status === "checked";
+  const count = news.items?.length || 0;
+  return section(
+    "Live news check outside saved maps",
+    div(
+      "row wrap",
+      chip(news.organisation),
+      badge(
+        checked ? (count ? "reported" : "unknown") : "unknown",
+        checked ? (count ? `${count} news ${count === 1 ? "report" : "reports"}` : "No reports found") : "Not checked",
+      ),
+      news.checkedAt ? span("muted mono", date(news.checkedAt, true)) : null,
+    ),
+    ...(checked && count
+      ? news.items.map((item) =>
+          div(
+            "finding",
+            link(item.url, icon("external", 13), item.title),
+            el("small", "muted", [item.publisher, item.publishedAt ? date(item.publishedAt, true) : null].filter(Boolean).join(" · ")),
+          ),
+        )
+      : [checked ? null : el("p", "muted", "News could not be checked just now.")]),
+    readAt ? el("small", "muted", `Read ${utc(readAt)}.`) : null,
+    // Who was asked, and why it failed, are under Calls.
+    el("small", "muted", checked ? `${news.note} Checked via ${news.miner}.` : "This is not an all-clear."),
+  );
+}
+function dnsCrossCheckSection(d) {
+  if (!d) return null;
+  const statusBadge =
+    d.status === "agreed"
+      ? badge("confirmed", "Agreed")
+      : d.status === "disagreed"
+        ? badge("reported", "Disagreed, both kept")
+        : badge("unknown", "Not checked");
+  return section(
+    "Independent DNS check",
+    div("row wrap", chip(d.domain, "mono"), statusBadge, d.checkedAt ? span("muted mono", date(d.checkedAt, true)) : null),
+    el("p", "", d.result),
+    d.status === "disagreed"
+      ? div(
+          "said",
+          el("small", "muted", `Osuwon Footing (#7039): ${(d.footing || []).join(", ") || "none"}${d.footingHosts?.length ? ` (${d.footingHosts.slice(0, 3).join(", ")})` : ""}`),
+          el("small", "muted", `SkyClaim DNS (#6769): ${(d.dnsCheck || []).join(", ") || "none"}${d.dnsHosts?.length ? ` (${d.dnsHosts.slice(0, 3).join(", ")})` : ""}`),
+        )
+      : d.dnsHosts?.length
+        ? el("small", "muted mono", `NS: ${d.dnsHosts.slice(0, 4).join(", ")}${d.resolver ? ` · ${d.resolver}` : ""}`)
+        : null,
+    el("small", "muted", "Independent NS check via SkyClaim DNS (#6769) alongside Osuwon Footing (#7039)."),
   );
 }
 function sociSection(s) {
@@ -1305,7 +2585,7 @@ function gridRoute(x) {
     ),
   );
 }
-function gridSection(grid) {
+function gridSection(grid, readAt) {
   if (!grid) return null;
   const quiet = grid.regions.filter((x) => !x.events.length);
   return section(
@@ -1315,6 +2595,7 @@ function gridSection(grid) {
     ...grid.notCovered.map((s) => div("row", badge("unknown", "Not covered"), el("small", "", `${s === "WA" ? "Western Australia" : "Northern Territory"} is outside the National Electricity Market.`))),
     grid.note ? el("small", "muted", grid.note) : null,
     grid.attribution ? el("small", "muted", grid.attribution) : null,
+    readAt ? el("small", "muted", `Read ${utc(readAt)}.`) : null,
   );
 }
 
@@ -1404,32 +2685,61 @@ function palette() {
   const d = $("#palette");
   const input = el("input");
   input.type = "search";
-  input.placeholder = "Search organisations, incidents and actions";
+  input.placeholder = "Ask in your own words, or type a name";
   input.setAttribute("aria-label", "Search");
   const list = div("pal-list");
   const g = current();
+  const incidents = state.index?.incidents || [];
+  // Every saved map is read, so a company in a hack that is not open can be found too.
+  const maps = new Map(g && g !== BLANK && !mine() ? [[g.incidentId, g]] : []);
+  const open = ({ route, id, node, description }) => async () => {
+    // A personal description fills the situation form fresh: old answers, results and models would not fit it.
+    if (description && description !== state.footprint.about.text) {
+      const f = state.footprint, a = f.about;
+      forgetUsed();
+      Object.assign(a, { text: description, example: null, domain: "", answers: {}, result: null, busy: false, error: null, cases: null, lastCases: null, ripple: null, run: a.run + 1 });
+      f.route = null;
+      f.result = null;
+    }
+    await go(route, { id });
+    if (node) select(node);
+    if (description) $('[aria-label="What you do"]')?.focus(); // words stay editable; nothing is sent yet
+  };
+  const fill = (q) => () => {
+    input.value = q;
+    input.oninput();
+    input.focus();
+  };
+  let note = null;
   const items = () => {
+    note = null;
     const q = input.value.toLowerCase().trim();
+    if (!q) return examples(incidents, state.incidentId).map((x) => ({ label: x, hint: "Example", stay: true, run: fill(x) }));
     const acts = [
-      ...Object.entries(ROUTES).map(([k, r]) => ({ label: `Go to ${r.title}`, hint: "View", run: () => go(k) })),
+      ...Object.entries(ROUTES).map(([k, r]) => ({ label: `Go to ${r.title}`, hint: "Page", run: () => go(k) })),
       { label: stage.layout === "geo" ? "Arrange by order (rings)" : "Arrange by location (map)", hint: "Layout", run: () => (stage.setLayout(stage.layout === "geo" ? "rings" : "geo"), mapUi()) },
       { label: throughTelegraph() ? "Investigate now through Telegraph" : "Investigate now", hint: "Action", run: async () => {
         if (state.route !== "providers") await go("providers");
         runLive();
       } },
-    ];
-    const nodes = (g?.nodes || []).map((n) => ({ label: n.name, hint: `${KINDS[n.kind] || n.kind} · ${n.depth === 0 ? "origin" : n.standing === "possible" ? "possible exposure" : n.depth != null ? "order " + n.depth : "provider"} · ${n.status}`, run: () => select(n.id) }));
-    const incs = (state.index?.incidents || []).map((i) => ({ label: i.organisation, hint: `Incident · ${i.title}`, run: () => go("affected", { id: i.id }) }));
-    return [...nodes, ...incs, ...acts].filter((x) => !q || `${x.label} ${x.hint}`.toLowerCase().includes(q)).slice(0, 12);
+    ].filter((x) => `${x.label} ${x.hint}`.toLowerCase().includes(q));
+    const answers = find(input.value, { maps: [...maps.values()], incidents, openId: state.incidentId });
+    // "Nobody was affected" is said only once every saved map has been read.
+    if (!reading && incidents.every((i) => maps.has(i.id))) note = answers.note || null;
+    const found = answers.map((x) => ({ ...x, run: open(x) }));
+    return [...found, ...acts].slice(0, 12);
   };
   let active = 0;
+  let reading = true;
   const draw = () => {
     const xs = items();
     active = Math.min(active, Math.max(0, xs.length - 1));
+    if (!xs.length) return list.replaceChildren(el("p", "pal-none", reading ? "Looking through the saved maps…" : "Nothing in the saved maps matches that. Try a company, an incident or an industry."));
     list.replaceChildren(
+      ...(note ? [el("p", "pal-note", note)] : []),
       ...xs.map((x, i) => {
         const b = btn("pal-item", x.label, () => {
-          d.close();
+          if (!x.stay) d.close();
           x.run();
         }, span("", x.label), el("small", "muted", x.hint));
         if (i === active) b.setAttribute("aria-selected", "true");
@@ -1446,7 +2756,8 @@ function palette() {
     if (e.key === "ArrowDown") active = Math.min(xs.length - 1, active + 1);
     else if (e.key === "ArrowUp") active = Math.max(0, active - 1);
     else if (e.key === "Enter" && xs[active]) {
-      d.close();
+      e.preventDefault();
+      if (!xs[active].stay) d.close();
       return xs[active].run();
     } else return;
     e.preventDefault();
@@ -1456,6 +2767,10 @@ function palette() {
   draw();
   d.showModal();
   input.focus();
+  Promise.allSettled(incidents.filter((i) => !maps.has(i.id)).map(async (i) => maps.set(i.id, await loadCascade(i.id)))).then(() => {
+    reading = false;
+    if (d.open && input.isConnected && input.value.trim()) draw();
+  });
 }
 document.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -1491,6 +2806,10 @@ document.addEventListener("click", (e) => closePopups(e.target), true);
 // ---------- boot ----------
 async function openIncident(id) {
   state.incidentId = id;
+  // Findings already seen belong to the incident they were about, and are let go when another one is opened.
+  if (state.found?.seen && state.found.id !== id) state.found = null;
+  // The "you came from this incident" note belongs to that incident only.
+  if (state.footprint.context && state.footprint.context.id !== id) state.footprint.context = null;
   state.cascade = null;
   renderRight();
   try {
@@ -1512,11 +2831,21 @@ async function boot({ keepCascade = false } = {}) {
     history.replaceState(null, "", `/affected${location.search}`);
   }
   if (state.route !== "replay") state.asOf = null;
+  // An example's words belong to the page it opened.
+  if (state.used && state.used.route !== state.route) state.used = null;
+  // Coming back to the own-situation page must not resurrect a stale model or a context from another incident.
+  if (state.route !== "footprint" && state.footprint.about) {
+    state.footprint.about.ripple = null;
+    state.footprint.context = null;
+  }
   if (stepOf(state.route) >= 0) state.step = state.route;
+  // Set the incident before drawing links, so copied and new-tab links keep the incident id.
+  const changed = id !== state.incidentId || !state.cascade;
+  state.incidentId = id;
   updateRail();
   renderFoot();
   tide.surge();
-  if (!keepCascade || id !== state.incidentId || !state.cascade) await openIncident(id);
+  if (!keepCascade || changed) await openIncident(id);
   state.selected = params.get("node") || null;
   if (state.route === "replay" && !state.asOf && state.cascade) {
     const t = timelineDates(state.cascade);
@@ -1526,15 +2855,28 @@ async function boot({ keepCascade = false } = {}) {
   renderTimeline();
   paint({ fit: true });
   renderRight();
-  document.title = `${ROUTES[state.route].title} · ${incidentMeta(id)?.organisation || "Cascade"} | Telegraph Cascade`;
+  // On a phone the sheet starts higher on the main screen, so the box and the examples are in view, and on My
+  // situation, which is a form over a blank map.
+  if (["live", "footprint"].includes(state.route) && sheet.snap === "peek") sheet.open("half");
+  setTitle();
+}
+// The tab names what is on screen: the simulated failure while there is one, else the incident.
+// My situation is the visitor's own, so no company is named beside it.
+function setTitle() {
+  const what = simulating() ? state.detonate.result.target.name : incidentMeta(state.incidentId)?.organisation || "Cascade";
+  document.title = `${ROUTES[state.route].title}${state.route === "footprint" ? "" : ` · ${what}`} | Telegraph Cascade`;
 }
 
 buildRail();
+netStatus();
 mapUi();
 boot().catch((e) => {
   console.error(e);
   right.replaceChildren(el("h1", "", "Cascade unavailable"), el("p", "notice", "The desk could not start."), btn("btn outline", "Reload", () => location.reload()));
 });
 request("/api/live-feed", null, 12000)
-  .then(netStatus)
-  .catch(() => netStatus(null));
+  .then((feed) => {
+    feedEpoch = feed?.telegraph?.epoch ?? null;
+    netStatus();
+  })
+  .catch(() => {});

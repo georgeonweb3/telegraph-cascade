@@ -4,8 +4,8 @@
 // directional flow, nodes encoded by order, status and scale, and pan, zoom and pinch on every device.
 import { coast, states } from "./data/coast.js";
 import { svg, el, icon } from "./ui.js";
-import { geoLayout, ringLayout, arc, hash, WORLD } from "./layout.js";
-import { pathTo, conditional } from "./core.js";
+import { geoLayout, ringLayout, arc, arcPoint, hash, WORLD, crowded } from "./layout.js";
+import { pathTo, conditional, regulator } from "./core.js";
 import { createMap } from "./map.js";
 import { placeFor } from "./places.js";
 
@@ -14,6 +14,9 @@ const STATE_LABELS = { WA: [193, 322], NT: [411, 217], SA: [391, 398], QLD: [562
 const ease = (t) => 1 - Math.pow(1 - t, 3);
 const lerp = (a, b, t) => a + (b - a) * t;
 
+const STATE_NAMES = { WA: "Western Australia", NT: "the Northern Territory", SA: "South Australia", QLD: "Queensland", NSW: "New South Wales", VIC: "Victoria", TAS: "Tasmania", ACT: "the ACT" };
+const SOMEWHERE = / Somewhere in [^.]+\. No point is drawn\./;
+const NO_PLACE = " Location not known: drawn near the organisation that links it.";
 export function createStage(host, { onSelect = () => {}, onHover = () => {}, onBackground = () => {}, insets = () => ({ top: 0, right: 0, bottom: 0, left: 0 }) } = {}) {
   const root = el("div", "stage");
   const canvas = svg("svg", { class: "stage-svg", viewBox: "0 0 860 740", role: "application", "aria-label": "Cascade map. Use Tab to move between organisations." });
@@ -65,7 +68,7 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
     root.dataset.zoom = view.k > 2.2 ? "close" : view.k > 1.3 ? "mid" : "far";
     const [x0, y0] = [-view.x / view.k, -view.y / view.k];
     const { r, s, ox, oy } = viewBoxSize();
-    map.draw([x0 - ox / s / view.k, y0 - oy / s / view.k, x0 + (r.width - ox) / s / view.k, y0 + (r.height - oy) / s / view.k], view.k * unit);
+    if (!graph?.mine) map.draw([x0 - ox / s / view.k, y0 - oy / s / view.k, x0 + (r.width - ox) / s / view.k, y0 + (r.height - oy) / s / view.k], view.k * unit);
     declutter();
   }
   let tween = null;
@@ -98,10 +101,17 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
       sy = (clientY - r.top - oy) / s;
     return [(sx - view.x) / view.k, (sy - view.y) / view.k, sx, sy];
   }
+  // On a phone the map buttons and, under them, the "overseas" button lie across the top of the map, so nothing is
+  // fitted or named there.
+  function room() {
+    const inset = insets();
+    if (innerWidth < 900 && layout === "geo" && [...pos.values()].some((p) => p.overseas)) inset.top = Math.max(inset.top, 104 + (banner.hidden ? 0 : 42));
+    return inset;
+  }
   // The part of the screen that panels leave uncovered, in viewBox units.
   function clear() {
     const { s, r, ox, oy } = viewBoxSize();
-    const inset = insets();
+    const inset = room();
     return { x: (inset.left - ox) / s, y: (inset.top - oy) / s, w: Math.max(120, (r.width - inset.left - inset.right) / s), h: Math.max(120, (r.height - inset.top - inset.bottom) / s) };
   }
   // The whole world in that space. Nothing zooms out further than this.
@@ -251,7 +261,7 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
       tabindex: "0",
       role: "button",
       "data-id": n.id,
-      "aria-label": `${n.name}${country(n)}. ${n.kind}. ${n.depth === 0 ? "Origin" : n.standing === "possible" ? "Possible exposure" : n.depth != null ? `Order ${n.depth}` : "Infrastructure"}. ${n.status}.`,
+      "aria-label": `${n.name}${country(n)}. ${n.kind}. ${n.depth === 0 ? "Origin" : n.standing === "possible" ? "Possible exposure" : regulator(n) ? "A report may be due" : n.depth != null ? `${n.depth} ${n.depth === 1 ? "step" : "steps"} from the hack` : "Infrastructure"}. ${n.status}.`,
     });
     const glyph = svg("g", { class: "glyph" });
     const r = radius(n);
@@ -267,6 +277,8 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
     else if (n.kind === "sector") glyph.append(svg("rect", { x: -r, y: -r, width: r * 2, height: r * 2, rx: r * 0.9, class: "dot" }));
     else glyph.append(svg("circle", { r, class: "dot" }));
     if (n.depth === 0) glyph.append(svg("circle", { r: 3.4, class: "core" }));
+    // No recorded place: a question mark, shown on the map view only (see .unplaced).
+    if (n.kind !== "market" && n.kind !== "sector") glyph.append(svg("text", { class: "no-place", y: 4, "text-anchor": "middle", "aria-hidden": "true" }, "?"));
     if (n.status === "confirmed" || n.status === "stated") glyph.append(svg("circle", { r: r + 3.2, class: "ring" }));
     const text = label(n);
     text.setAttribute("y", -(r + 9));
@@ -298,13 +310,20 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
     const d = linkPath(l);
     if (!d) return null;
     const ord = Math.min(4, Math.max(1, depthOf(l)));
-    const g = svg("g", { class: `link k-${l.kind} s-${l.status} o-${l.kind === "infrastructure" ? "x" : ord}${l.standing === "possible" ? " possible" : ""}`, "data-id": l.id });
+    const g = svg("g", { class: `link k-${l.kind} s-${l.status} o-${l.kind === "infrastructure" || l.kind === "obligation" ? "x" : ord}${l.standing === "possible" ? " possible" : ""}`, "data-id": l.id });
     const width = l.money?.low ? Math.min(9, 1.6 + Math.sqrt(l.money.low) * 0.35) : null;
     g.append(
       svg("path", { d, class: "hit" }),
       svg("path", { d, class: "line", pathLength: 1, ...(width ? { "stroke-width": width } : {}) }),
       svg("path", { d, class: "flow", pathLength: 1 }),
     );
+    // A modelled map reads by direction, so each link gets an arrowhead at the middle of its arc, clear of the nodes.
+    if (graph?.mine) {
+      const a = pos.get(l.from)?.xy,
+        b = pos.get(l.to)?.xy;
+      const { x, y, angle } = arcPoint(a, b, hash(l.id), l.kind === "infrastructure" ? 0.08 : 0.2);
+      g.append(svg("path", { d: "M0,0 L-11,-4.2 L-11,4.2 Z", class: "arrowhead", transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${angle.toFixed(1)})` }));
+    }
     g.addEventListener("click", (e) => {
       e.stopPropagation();
       onSelect(l.to, { link: l.id });
@@ -333,9 +352,16 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
   function render(g, { reveal = true, fitView = true, simulation = false, redraw = false } = {}) {
     const firstDraw = !graph || graph.incidentId !== g.incidentId || graph.origin !== g.origin;
     graph = g;
+    // A map you modelled yourself is drawn as a schematic: rings, arrows, no geography. The saved layout choice is
+    // left alone, so leaving the model puts the real map back exactly as it was.
+    const schematic = !!g.mine;
     banner.hidden = !simulation;
+    banner.querySelector("span").textContent = g.situation ? "Your situation · suggested, not checked" : schematic ? "Simulation · connections, not locations" : "Simulation";
+    root.classList.toggle("situation", !!g.situation);
     root.classList.toggle("simulation", simulation);
-    pos = (layout === "geo" ? geoLayout : ringLayout)(g, { showProviders: layers.infrastructure, exposure: layers.exposure });
+    base.classList.toggle("no-geo", schematic);
+    // On a schematic every modelled node shows: a hidden-exposure choice from the real map must not empty it.
+    pos = (schematic || layout !== "geo" ? ringLayout : geoLayout)(g, { showProviders: layers.infrastructure, exposure: schematic ? true : layers.exposure });
     const depthOf = (l) => Math.max(g.nodes.find((n) => n.id === l.from)?.depth ?? 0, g.nodes.find((n) => n.id === l.to)?.depth ?? 0);
     const keepNodes = new Set();
     const prevNodes = nodeEls;
@@ -357,7 +383,15 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
       }
       const [x, y] = pos.get(n.id).xy;
       e.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
-      e.classList.toggle("unplaced", !pos.get(n.id).placed);
+      const lost = !pos.get(n.id).placed;
+      e.classList.toggle("unplaced", lost);
+      // Only the state is known: it is shaded and named, with no dot.
+      const area = pos.get(n.id).area;
+      e.classList.toggle("area", !!area);
+      const label = e.querySelector(".label");
+      if (label && (area || n.id === "you")) label.textContent = area && n.id === "you" ? `You: somewhere in ${STATE_NAMES[area]}` : n.name;
+      const said = e.getAttribute("aria-label").replace(NO_PLACE, "").replace(SOMEWHERE, "");
+      e.setAttribute("aria-label", said + (area ? ` Somewhere in ${STATE_NAMES[area]}. No point is drawn.` : lost && n.kind !== "market" && n.kind !== "sector" ? NO_PLACE : ""));
       e.classList.toggle("overseas", !!pos.get(n.id).overseas);
       nodeEls.set(n.id, e);
     }
@@ -366,7 +400,7 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
     const prevLinks = linkEls;
     linkEls = new Map();
     for (const l of g.links) {
-      if (!pos.has(l.from) || !pos.has(l.to)) continue;
+      if (!pos.has(l.from) || !pos.has(l.to) || pos.get(l.from).area || pos.get(l.to).area) continue;
       let e = prevLinks.get(l.id);
       if (!e || redraw || e.dataset.status !== l.status || e.dataset.standing !== (l.standing || "") || firstDraw) {
         const fresh = drawLink(l, depthOf);
@@ -377,7 +411,7 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
         else links.append(fresh);
         e = fresh;
         if (!firstDraw && !redraw) e.classList.add("entering");
-      } else for (const p of e.querySelectorAll("path")) p.setAttribute("d", linkPath(l));
+      } else for (const p of e.querySelectorAll("path:not(.arrowhead)")) p.setAttribute("d", linkPath(l));
       linkEls.set(l.id, e);
     }
     for (const [id, e] of prevLinks) if (!linkEls.has(id)) leave(e);
@@ -418,8 +452,20 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
   // spot is hidden, lowest priority first. Hover or select shows any label.
   const REACH = 170;
   let declutterTimer = 0;
+  let settleTimer = 0;
+  // The map's own buttons and notices are taken space: no name runs under them.
+  function underButtons() {
+    const c = canvas.getBoundingClientRect();
+    return [...document.querySelectorAll("#map-ui .tool-group, #map-ui .legend, .beyond, .sim-banner")]
+      // Buttons inside a closed menu are not on the map, though the browser still gives them a box.
+      .filter((e) => !e.closest("details:not([open]) > :not(summary)"))
+      .map((e) => e.getBoundingClientRect())
+      .filter((r) => r.width && r.height)
+      .map((r) => [r.left - c.left, r.top - c.top, r.right - c.left, r.bottom - c.top]);
+  }
   function declutter() {
     clearTimeout(declutterTimer);
+    clearTimeout(settleTimer);
     declutterTimer = setTimeout(() => {
       if (!graph) return;
       pointBeyond();
@@ -435,11 +481,19 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
         (["confirmed", "stated"].includes(n.status) ? 90 : n.status === "estimated" ? 50 : 0) +
         (n.kind === "organisation" ? 30 : n.kind === "sector" ? 25 : 0) -
         (n.depth ?? 5) * 8;
-      const items = [...nodeEls].map(([id, e]) => ({ id, e, n: byId.get(id) })).filter((x) => x.n);
+      const all = [...nodeEls].map(([id, e]) => ({ id, e, n: byId.get(id) })).filter((x) => x.n);
+      for (const { id, e } of all.filter((x) => pos.get(x.id)?.area)) {
+        const label = e.querySelector(".label");
+        e.querySelector(".tether")?.remove();
+        e.classList.remove("label-off");
+        label?.setAttribute("x", "0");
+        label?.setAttribute("y", "4");
+      }
+      const items = all.filter((x) => !pos.get(x.id)?.area);
       items.sort((a, b) => prio(b.n, b.e) - prio(a.n, a.e));
       if (layers.names) return nameAll(items.filter((x) => pos.get(x.id) && x.e.querySelector(".label")));
       const { r: frame } = viewBoxSize();
-      const inset = insets();
+      const inset = room();
       const [left, top, right, bottom] = [inset.left, inset.top, frame.width - inset.right, frame.height - inset.bottom];
       const at = (id) => {
         const xy = pos.get(id)?.xy;
@@ -450,6 +504,7 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
         const [x, y] = at(id);
         return [x - radius(n), y - radius(n), x + radius(n), y + radius(n)];
       });
+      boxes.push(...underButtons());
       const clear = (c) => !boxes.some((b) => b[0] < c[2] && b[2] > c[0] && b[1] < c[3] && b[3] > c[1]);
       const centre = at(graph.nodes.find((n) => n.depth === 0)?.id) || [(left + right) / 2, (top + bottom) / 2];
       for (const { id, e, n } of items) {
@@ -491,8 +546,18 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
         for (const [px, py] of line) boxes.push([sx + px - 1, sy + py - 1, sx + px + 1, sy + py + 1]);
         if (line.length) label.before(svg("line", { class: "tether", ...tether(dx, dy, w, h, rad).ends }));
       }
+      // Once the map has stopped moving: sizes are still easing when names are placed, and a font may arrive late.
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        const shown = items.filter((x) => x.e.isConnected && !x.e.classList.contains("label-off") && x.e.querySelector(".label"));
+        for (const i of crowded(shown.map((x) => x.e.querySelector(".label").getBoundingClientRect()))) {
+          shown[i].e.classList.add("label-off");
+          shown[i].e.querySelector(".tether")?.remove();
+        }
+      }, 700);
     }, 60);
   }
+  document.fonts?.ready.then(() => declutter());
   function pointBeyond() {
     const { r, s, ox, oy } = viewBoxSize();
     const inset = insets();
@@ -523,7 +588,7 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
   // Every node gets its name: each label takes the nearest free space, joined to its node by a line when moved away.
   function nameAll(items) {
     const { r, s, ox, oy } = viewBoxSize();
-    const inset = insets();
+    const inset = room();
     const [left, top, right, bottom] = [inset.left, inset.top, r.width - inset.right, r.height - inset.bottom];
     const at = (id) => [ox + s * (view.x + view.k * pos.get(id).xy[0]), oy + s * (view.y + view.k * pos.get(id).xy[1])];
     const overlap = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
@@ -531,6 +596,7 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
       const [x, y] = at(id);
       return [x - radius(n), y - radius(n), x + radius(n), y + radius(n)];
     });
+    taken.push(...underButtons());
     for (const { id, e, n } of items) {
       const label = e.querySelector(".label");
       e.querySelector(".tether")?.remove();
@@ -586,7 +652,8 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
   }
   /** Morph between geographic and ring layouts. */
   function setLayout(next) {
-    if (next === layout || !graph) return;
+    // A modelled map has no geography, so its schematic layout is not switchable.
+    if (next === layout || !graph || graph.mine) return;
     const from = new Map([...pos].map(([k, v]) => [k, [...v.xy]]));
     layout = next;
     root.dataset.layout = next;
@@ -605,7 +672,7 @@ export function createStage(host, { onSelect = () => {}, onHover = () => {}, onB
       for (const [id, g] of linkEls) {
         const l = graph.links.find((x) => x.id === id);
         const d = l && linkPath(l);
-        if (d) for (const p of g.querySelectorAll("path")) p.setAttribute("d", d);
+        if (d) for (const p of g.querySelectorAll("path:not(.arrowhead)")) p.setAttribute("d", d);
       }
       if (t < 1) requestAnimationFrame(frame);
       else render(graph, { reveal: false, fitView: false });

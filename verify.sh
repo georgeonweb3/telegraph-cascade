@@ -20,9 +20,11 @@ if grep -rn "—" README.md SECURITY.md DATA-SOURCES.md docs/*.md public/index.h
 fi
 
 echo "[3/6] Telegraph protocol, cascade engine and monitor"
-node --test tools/telegraph.test.mjs tools/cascade.test.mjs tools/signals.test.mjs tools/grid.test.mjs tools/grid-detonate.test.mjs tools/sources.test.mjs tools/budget.test.mjs tools/forecasts.test.mjs tools/guard.test.mjs tools/limits.test.mjs tools/standing.test.mjs tools/webhooks.test.mjs tools/retry.test.mjs tools/soci.test.mjs tools/footprint.test.mjs tools/revenue.test.mjs tools/insight.test.mjs tools/reuse.test.mjs tools/links.test.mjs tools/dns-check.test.mjs tools/rules.test.mjs
+node --test tools/telegraph.test.mjs tools/cascade.test.mjs tools/signals.test.mjs tools/grid.test.mjs tools/grid-detonate.test.mjs tools/sources.test.mjs tools/budget.test.mjs tools/forecasts.test.mjs tools/guard.test.mjs tools/limits.test.mjs tools/standing.test.mjs tools/webhooks.test.mjs tools/retry.test.mjs tools/soci.test.mjs tools/footprint.test.mjs tools/revenue.test.mjs tools/insight.test.mjs tools/reuse.test.mjs tools/links.test.mjs tools/dns-check.test.mjs tools/rules.test.mjs tools/regulators.test.mjs tools/land.test.mjs tools/find.test.mjs tools/situation.test.mjs tools/cases.test.mjs tools/answers.test.mjs tools/simulate.test.mjs tools/recovery.test.mjs tools/saved-answers.test.mjs tools/claim-guard.test.mjs tools/found.test.mjs tools/examples.test.mjs tools/situation-map.test.mjs
+node --test tools/ripples.test.mjs tools/assurance.test.mjs tools/simulate-examples.test.mjs
 
 echo "[4/6] REST, replay, Detonate, Footprint, MCP and webhooks"
+node --test tools/conditions.test.mjs tools/next.test.mjs tools/chain.test.mjs tools/inputs.test.mjs tools/example-runs.test.mjs
 if [[ "${CASCADE_OFFLINE:-0}" == "1" ]]; then node tools/test_api.mjs; else CASCADE_LIVE=1 node tools/test_api.mjs; fi
 
 echo "[5/6] Every saved finding has a question, a status and a source or a stated method"

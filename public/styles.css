@@ -51,7 +51,8 @@
   --blur: saturate(1.4) blur(18px);
   --gap: 14px;
   --rail-w: 68px;
-  --sheet-w: clamp(420px, 34vw, 500px);
+  --sheet-closed: clamp(420px, 34vw, 500px);
+  --sheet-w: var(--sheet-closed);
   --tl-h: 58px;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --spring: cubic-bezier(0.34, 1.4, 0.64, 1);
@@ -340,6 +341,17 @@ svg.icon {
   stroke: color-mix(in srgb, var(--simulated) 70%, transparent);
   stroke-dasharray: none;
 }
+.state.yours {
+  fill: rgb(126 224 255 / 0.22);
+  stroke-width: 1.8;
+  stroke: rgb(126 224 255 / 0.85);
+  stroke-dasharray: none;
+}
+.node.area .dot,
+.node.area .ring,
+.node.area .no-place {
+  display: none;
+}
 .grid-inputs {
   display: grid;
   gap: inherit;
@@ -413,6 +425,13 @@ svg.icon {
 .node .hit {
   fill: transparent;
 }
+/* The loss or gain halo, the origin's pulse and the confirmed ring are drawn wider than the company. They show, they do
+   not take taps, so a name beneath them still opens its own company. */
+.node .money-halo,
+.node .pulse,
+.node .ring {
+  pointer-events: none;
+}
 .node .dot {
   fill: var(--c);
   stroke: #04121f;
@@ -485,6 +504,18 @@ svg .link.possible.possible .flow {
 .node.unplaced .dot {
   stroke-dasharray: 2 2;
 }
+.node .no-place {
+  display: none;
+  font: 750 11.5px Geist, sans-serif;
+  fill: #fff;
+  stroke: #04121f;
+  stroke-width: 2.5px;
+  paint-order: stroke;
+  pointer-events: none;
+}
+.node.unplaced .no-place {
+  display: block;
+}
 .node .label {
   font: 560 13px Geist, sans-serif;
   fill: var(--foam);
@@ -492,7 +523,9 @@ svg .link.possible.possible .flow {
   stroke-width: 3.5px;
   paint-order: stroke;
   stroke-linejoin: round;
-  pointer-events: none;
+  /* A shown name is part of its company: tapping it opens that company, never a line drawn underneath. */
+  pointer-events: auto;
+  cursor: pointer;
   opacity: 0;
   transition: opacity var(--t-med);
 }
@@ -501,6 +534,7 @@ svg .link.possible.possible .flow {
 }
 .node.label-off .label {
   opacity: 0;
+  pointer-events: none;
 }
 .node.hot .label,
 .node.selected .label,
@@ -674,6 +708,29 @@ svg .link.possible.possible .flow {
 }
 .link.dim {
   opacity: 0.08 !important;
+}
+.link .arrowhead {
+  fill: var(--c);
+  stroke: none;
+  opacity: 0.85;
+  pointer-events: none;
+}
+.link.k-demand .arrowhead {
+  fill: var(--gain);
+}
+.link.k-infrastructure .arrowhead {
+  fill: #5e8aa0;
+  opacity: 0.5;
+}
+.link.s-simulated .arrowhead {
+  fill: var(--simulated);
+}
+.link.s-unknown .arrowhead {
+  fill: #6b7f90;
+  opacity: 0.5;
+}
+.basemap.no-geo {
+  display: none;
 }
 .layer-money .link:not(.k-demand):not(.k-effect) {
   opacity: 0.3;
@@ -884,8 +941,16 @@ svg .link.possible.possible .flow {
   background: #ff6f7d;
 }
 .lg.unplaced i {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  font: 750 10px/1 Geist, sans-serif;
   background: transparent;
   border: 1.5px dashed #c4d8e8;
+}
+.lg.unplaced i::after {
+  content: "?";
 }
 
 /* ---------- panel components ---------- */
@@ -1233,6 +1298,10 @@ blockquote {
 .chain-step > span:nth-child(2) {
   display: grid;
   gap: 3px;
+  min-width: 0;
+}
+.chain-step > details {
+  grid-column: 1 / -1;
 }
 .chain-step .badge {
   justify-self: start;
@@ -1275,6 +1344,21 @@ blockquote {
 .muted-row .amount {
   color: var(--muted);
 }
+.may-gain {
+  display: grid;
+  gap: 8px;
+}
+.may-gain .row {
+  flex-wrap: wrap;
+}
+.may-gain .chip.pick {
+  flex: none;
+  cursor: pointer;
+}
+.may-gain a {
+  justify-self: start;
+  text-align: left;
+}
 .money-row > span:nth-child(2),
 .ledger-row > span:nth-child(2) {
   display: grid;
@@ -1314,6 +1398,21 @@ details > summary {
 }
 details[open] > summary {
   margin-bottom: 6px;
+}
+.assurance {
+  overflow-wrap: anywhere;
+}
+.assurance select {
+  max-width: 100%;
+}
+.assurance .report-out {
+  display: grid;
+  gap: 6px;
+}
+.assurance .check {
+  display: grid;
+  gap: 2px;
+  padding: 3px 0;
 }
 pre {
   margin: 0;
@@ -1420,6 +1519,183 @@ pre {
 }
 .route p {
   font-size: 13px;
+}
+.known {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.known[open] > * + * {
+  margin-top: 12px;
+}
+.about-words {
+  font-size: 15px;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+.strand {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.strand .row {
+  justify-content: space-between;
+}
+.strand .chip.agreed {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.textlink {
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.said {
+  display: grid;
+  gap: 2px;
+}
+.said p {
+  font-size: 13.5px;
+}
+.said .behind {
+  font-size: 13px;
+}
+.mine {
+  scroll-margin-top: 12px;
+}
+.hop {
+  display: grid;
+  gap: 2px;
+  margin-top: 10px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.hop p {
+  font-size: 13.5px;
+}
+.watch {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+.next-step {
+  display: grid;
+  gap: 4px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+/* The short answer at the top of My situation, and the folded headings under it. */
+.short {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--soft);
+  overflow-wrap: anywhere;
+}
+.short-part {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+}
+.short-part + .short-part {
+  border-top: 1px solid var(--line);
+}
+.short h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.short-main {
+  font-size: 18px;
+  font-weight: 650;
+}
+.short-what::first-letter {
+  text-transform: uppercase;
+}
+.short-group {
+  font-size: 12px;
+  font-weight: 400;
+}
+.short-near,
+.short-do {
+  display: grid;
+  gap: 6px;
+}
+.short .notice {
+  color: var(--ink);
+}
+.brief.about .fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  list-style: none;
+}
+.brief.about .fold > summary::-webkit-details-marker {
+  display: none;
+}
+.brief.about .fold > summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.brief.about .fold[open] > summary::after {
+  transform: rotate(-135deg);
+}
+.brief.about .fold > :not(summary) + * {
+  margin-top: 10px;
+}
+.brief.about .fold > summary .sec-title {
+  margin: 0;
+}
+.case-out {
+  display: grid;
+  gap: 8px;
+  font-size: 13.5px;
+}
+.case-line {
+  font-size: 16px;
+  font-weight: 600;
+}
+.case-table {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.case-table > div {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+}
+.case-table > [aria-current] {
+  border-color: var(--accent);
+}
+.trio {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.trio label {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+}
+.trio input {
+  width: 100%;
+  min-width: 0;
 }
 .grid-event {
   display: grid;
@@ -1738,6 +2014,20 @@ dialog::backdrop {
 .pal-item:hover {
   background: var(--tint);
 }
+.pal-item small {
+  text-align: right;
+}
+.pal-note {
+  margin: 2px 10px 8px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.pal-none {
+  margin: 0;
+  padding: 14px 12px;
+  color: var(--muted);
+}
 #popup {
   padding: 0 20px 20px;
   display: grid;
@@ -1954,3 +2244,101 @@ dialog::backdrop {
     display: none;
   }
 }
+
+/* What a run that was not saved found: above the saved map's details, and marked apart from them. */
+.found {
+  margin-bottom: 22px;
+}
+.found[hidden] {
+  display: none;
+}
+.found-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--accent);
+  background: var(--panel-solid);
+  overflow-wrap: anywhere;
+}
+.found-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.found-head h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.found-close {
+  flex: none;
+  min-height: 44px;
+}
+.found-line {
+  font-size: 15px;
+  line-height: 1.5;
+}
+.found-note {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.found-group {
+  display: grid;
+  gap: 8px;
+}
+.found-group h3 {
+  font-size: 13px;
+  margin: 0;
+}
+.found-group > p,
+.found-group ul {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.found-group ul {
+  padding-left: 18px;
+}
+.found-card details > summary {
+  padding-block: 8px;
+  cursor: pointer;
+}
+.found-row,
+.found-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.found-finding {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--soft);
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.found-sources {
+  font-size: 12.5px;
+}
+.found-sources a {
+  text-decoration: underline;
+}
+/* The status colour is on the dot: amber words on white are too faint to read. */
+.found-card .badge {
+  color: var(--ink);
+}
+.found-card .badge::before {
+  background: var(--sc, var(--muted));
+}
+
+/* Your situation: the answer is the map, so its marks read at main-screen strength. Suggested stays dashed. */
+.situation .node .dot { fill: var(--c); stroke: #eaf6ff; stroke-width: 1.8; }
+.situation .node.s-unknown .dot { fill: #0a1b2b; stroke: var(--c); stroke-dasharray: 3 2; }
+.situation .node .label { font-size: 15px; font-weight: 700; }
+.situation .link .line { stroke-width: calc(2.6px * var(--zk)); opacity: 0.95; }
+.situation .link.s-unknown .line { opacity: 0.65; }
